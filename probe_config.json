@@ -1,0 +1,122 @@
+{
+  "_readme": "发布版 v4.1 配置：路径均为相对程序目录；调试模式默认关闭（不写日志/CSV）。UI 点【启动采集】会先只读检测设备侧 frida-server，未运行则自动拉起（su -c，不用 adb root），起不来会弹窗说明；就绪判定只看「端口处于 LISTEN(0A) 且是本地端口」，残留 TIME_WAIT 连接不再被误判为已就绪；进程在但没 LISTEN 的假死实例会先清理再拉起。host 对 enumerateProcesses 退避重试 4 次，仍失败返回 exit 3，UI 会自动恢复一轮。已在跑则复用不重启（保护 pcrtool session）。取 bm 改为与 pcrtool 完全同源的方案（capture.bm_acquire=hook）：两个【被动】Interceptor 分别挂在 il2cpp+0x4985242（arg0=bm）与 il2cpp+0x4bc1fce（this+0x160=bm）上，bm 由正在执行的那次调用直接给出，因此战斗外/战斗内启动都安全，且不存在死对象、乒乓、黑名单问题；全程不扫描内存、不写游戏内存。scan 仅作显式 opt-in 保留（写 bm_acquire=scan 才启用）。技术口径见 使用说明.txt。",
+  "device": {
+    "node_exe": "runtime/node/node.exe",
+    "frida_module": "runtime/node_modules/frida",
+    "adb_path": "runtime/adb/adb.exe",
+    "serial": "127.0.0.1:7555",
+    "frida_host": "127.0.0.1",
+    "frida_port": 1234,
+    "auto_connect": true,
+    "auto_forward": true
+  },
+  "target": {
+    "mode": "attach",
+    "package": "com.bilibili.priconne",
+    "pid": null,
+    "module": "libil2cpp.so",
+    "module_wait_ms": 30000
+  },
+  "safety": {
+    "map_check": true,
+    "heartbeat": true,
+    "heartbeat_ms": 500,
+    "max_missed_heartbeats": 4,
+    "detach_wait_ms": 200
+  },
+  "hooks": {
+    "render": {
+      "enable": true,
+      "label": "RENDER",
+      "at": {
+        "by": "offset",
+        "value": "0x4985242"
+      },
+      "bm_source": {
+        "kind": "arg",
+        "index": 0
+      },
+      "read": {
+        "kind": "decframe",
+        "frameCount": "0x1d0"
+      }
+    },
+    "logic": {
+      "enable": true,
+      "label": "LOGIC",
+      "at": {
+        "by": "offset",
+        "value": "0x4bc1fce"
+      },
+      "bm_source": {
+        "kind": "arg",
+        "index": 0,
+        "deref": "0x160"
+      },
+      "read": {
+        "kind": "activeframe",
+        "restTime": "0x1e8",
+        "startRemainTime": "0x16c",
+        "dtFixed": "0x288"
+      }
+    }
+  },
+  "conversion": {
+    "enable": true,
+    "fps": 60,
+    "dll_total_seconds": 90.0
+  },
+  "capture": {
+    "debug_mode": false,
+    "mode": "poll",
+    "poll_ms": 5,
+    "bm_address": null,
+    "bm_probe": {
+      "at": {
+        "by": "offset",
+        "value": "0x4bc1fce"
+      },
+      "bm_source": {
+        "kind": "arg",
+        "index": 0,
+        "deref": "0x160"
+      },
+      "window_ms": 1500,
+      "retry_ms": 2000
+    },
+    "batch_size": 20,
+    "batch_ms": 50,
+    "max_samples": 0,
+    "console_every": 10,
+    "csv_enable": true,
+    "csv_path": "frame_probe_log.csv",
+    "csv_unique": true,
+    "log_enable": true,
+    "log_path": "probe_run.log",
+    "log_mode": "append",
+    "rate_line": true,
+    "bm_acquire": "hook",
+    "bm_validate_ms": 500,
+    "bm_stall_ms": 8000,
+    "bm_live_ms": 700,
+    "bm_deny_ms": 5000,
+    "bm_scan": {
+      "interval_ms": 1000,
+      "idle_interval_ms": 3000,
+      "verify_max_per_round": 12,
+      "min_range_bytes": 65536,
+      "max_range_bytes": 100663296,
+      "max_hits_per_range": 4000,
+      "dt_patterns": [
+        {
+          "pat": "89 88 88 3C",
+          "off": "0x288"
+        },
+        {
+          "pat": "88 88 3C",
+          "off": "0x289"
+        }
+      ]
+    }
+  }
+}
