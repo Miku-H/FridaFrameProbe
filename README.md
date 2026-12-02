@@ -6,6 +6,18 @@
 
 ---
 
+## 下载（开箱即用，无需安装环境）
+
+**[FridaFrameProbe_v0.4.2_win64.7z](https://github.com/Miku-H/FridaFrameProbe/releases/download/v0.4.2/FridaFrameProbe_v0.4.2_win64.7z)**　（约 92 MB）
+
+解压到任意目录 → 双击 `FridaFrameProbe.exe`。包内已含 Python 3.14、tkinter、Node.js、frida 原生模块、adb 与设备侧 frida-server，无需另装任何东西。
+
+SHA-256：`f95f11a831c7edab13b747fef0815bbf92e0b553e619f42619701f67a2116cee`
+
+> 发布包体积较大（含运行时），因此只挂在 [Releases](https://github.com/Miku-H/FridaFrameProbe/releases) 上，**不进入 git 历史**；本仓库只保存源码。全部版本见 Releases 页。
+
+---
+
 ## 这是什么
 
 一个只读的帧探针。它在模拟器里的游戏进程中挂两个**被动** Interceptor，从战斗管理器对象（BattleManager，下称 `bm`）上取三个字段：
