@@ -125,3 +125,12 @@ adb -s <serial> shell "su -c '/data/local/tmp/huabanxie-base -l 0.0.0.0:1234 -D'
 ## 版本
 
 见 [更新日志.txt](更新日志.txt)。版本号自 0.4.2 起统一为 `0.x.y` 体例（原 4.1 → 0.4.1）。
+
+## 许可
+
+本项目代码以 **MIT** 许可发布，全文见 [LICENSE](LICENSE)。
+
+发布包内含的第三方组件（Frida、Node.js、Python、Tcl/Tk、adb 及若干 npm 依赖）各自的许可与义务，见 **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**；协议全文在 [`LICENSES/`](LICENSES)。
+
+关键一点：frida 采用 `LGPL-2.0 WITH WxWindows-exception-3.1`，该例外**允许以自有条款分发其二进制**，因此本项目可以保持 MIT，不会被要求整体开源。设备侧 frida-server 若做过修改，需按 LGPL-2.0 说明修改内容并可提供对应源码——详见第三方声明第二节。
+
