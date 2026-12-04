@@ -8,11 +8,11 @@
 
 ## 下载（开箱即用，无需安装环境）
 
-**[FridaFrameProbe_v0.4.2_win64.7z](https://github.com/Miku-H/FridaFrameProbe/releases/download/v0.4.2/FridaFrameProbe_v0.4.2_win64.7z)**　（约 92 MB）
+**[FridaFrameProbe_v0.4.2_win64.7z](https://github.com/Miku-H/FridaFrameProbe/releases/download/v0.4.2/FridaFrameProbe_v0.4.2_win64.7z)**　（约 95 MB）
 
-解压到任意目录 → 双击 `FridaFrameProbe.exe`。包内已含 Python 3.14、tkinter、Node.js、frida 原生模块、adb 与设备侧 frida-server，无需另装任何东西。
+解压到任意目录 → 双击 `FridaFrameProbe.exe`。包内已含 Python 3.14、tkinter、Node.js、frida 原生模块、adb 与设备侧 frida-server，无需另装任何东西；并随包附带 `LICENSE`、`THIRD_PARTY_NOTICES.md` 与 `LICENSES/`。
 
-SHA-256：`f95f11a831c7edab13b747fef0815bbf92e0b553e619f42619701f67a2116cee`
+SHA-256：`692eafc8eb37dcf651bd981e20fecf64c2f80c817e02560e016d2e9ef4c99d41`
 
 > 发布包体积较大（含运行时），因此只挂在 [Releases](https://github.com/Miku-H/FridaFrameProbe/releases) 上，**不进入 git 历史**；本仓库只保存源码。全部版本见 Releases 页。
 
