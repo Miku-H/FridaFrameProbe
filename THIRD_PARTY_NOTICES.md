@@ -41,24 +41,20 @@
 | 包 | 版本 | 许可 |
 |---|---|---|
 | `frida` | 17.18.0 | LGPL-2.0 WITH WxWindows-exception-3.1 |
-| `xlsx`（SheetJS CE） | 0.20.3 | Apache-2.0 |
-| `jszip` | 3.10.2 | MIT OR GPL-3.0-or-later（本项目按 **MIT** 使用） |
-| `pako` | 1.0.11 | MIT AND Zlib |
 | `minimatch` | 10.2.6 | BlueOak-1.0.0 |
 | `brace-expansion` | 5.0.9 | MIT |
 | `balanced-match` | 4.0.4 | MIT |
 | `bindings` | 1.5.0 | MIT |
 | `file-uri-to-path` | 1.0.0 | MIT |
-| `immediate` | 3.0.6 | MIT |
-| `inherits` | 2.0.4 | ISC |
-| `lie` | 3.3.0 | MIT |
-| `readable-stream` | 3.6.2 | MIT |
-| `safe-buffer` | 5.2.1 | MIT |
-| `setimmediate` | 1.0.5 | MIT |
-| `string_decoder` | 1.3.0 | MIT |
-| `util-deprecate` | 1.0.2 | MIT |
 
 这些包均要求保留版权与许可声明。原始 `LICENSE` 文件随包保留在各自目录内，未做删改。
+
+> 0.4.3 体积精简时已从发布包移除 frida 运行时不依赖的包（`xlsx`、`jszip`、`pako`、`lie`、
+> `immediate`、`inherits`、`readable-stream`、`safe-buffer`、`setimmediate`、`string_decoder`、
+> `util-deprecate`）。如后续重新打包，请按上述复核命令确认 `runtime/node_modules/` 中的实际清单。
+
+0.4.3 另从 PyInstaller 的 `_internal/` 中排除未使用的 `ssl` / `_ssl` / `hashlib` / `_hashlib`
+（不再分发 OpenSSL 运行库 libssl-3.dll / libcrypto-3.dll）。
 
 ## 四、仅用于构建、不随包分发
 
