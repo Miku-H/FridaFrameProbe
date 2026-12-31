@@ -6,7 +6,7 @@
 
 ## 一、本项目的许可
 
-本项目**自身代码**（`frida_frame_probe_ui.py`、`emulator_adb.py`、`frida_frame_probe.mjs`、`frida_frame_probe.js` 等）以 **MIT** 许可发布，全文见 [LICENSE](LICENSE)。
+本项目**自身代码**（`frida_frame_probe_ui.py`、`frida_frame_probe_host.py`、`emulator_adb.py`、`frida_frame_probe.js` 等）以 **MIT** 许可发布，全文见 [LICENSE](LICENSE)。
 
 之所以可以用 MIT：所依赖的 frida 采用 `LGPL-2.0 WITH WxWindows-exception-3.1`，该例外**明确允许以自有条款分发二进制**（见下文第二节），因此不存在「必须整体 GPL」的传染问题。
 
@@ -14,11 +14,13 @@
 
 | 组件 | 版本 | 许可 | 在包内的位置 |
 |---|---|---|---|
-| **Frida**（frida-node 原生模块 + 设备侧 server） | 17.18.0 | `LGPL-2.0 WITH WxWindows-exception-3.1` | `runtime/node_modules/frida/`（`frida_binding.node`）<br>`runtime/frida/huabanxie-server`（设备侧，ELF aarch64） |
-| **Node.js** | v26.13.0 | MIT | `runtime/node/node.exe` |
+| **Frida**（Python 绑定 `_frida.pyd`） | 17.18.0 | `LGPL-2.0 WITH WxWindows-exception-3.1` | `_internal/frida/_frida.pyd`（`frida` pip 包，稳定 ABI cp37-abi3） |
+| **Frida**（设备侧 server） | 17.x（phantom-frida 构建） | `LGPL-2.0 WITH WxWindows-exception-3.1` | `runtime/frida/huabanxie-server`（ELF aarch64，phantom-frida 构建，随主包附带） |
 | **Python** | 3.14 | PSF-2.0 | `_internal/python314.dll` |
 | **Tcl/Tk** | 9.0 | Tcl/Tk License（BSD 风格） | `_internal/tcl90.dll`、`_internal/tcl9tk90.dll`、`_internal/_tkinter.pyd` |
 | **Android SDK Platform-Tools**（adb） | 36.0.0（`1.0.41`） | Apache-2.0 | `runtime/adb/adb.exe` 及其 DLL |
+
+> 0.5.0 起采集宿主改用 Python frida 绑定，发布包不再包含 Node.js 与 `node_modules/`。
 
 ### frida 的许可义务（唯一需要注意的一项）
 
@@ -32,29 +34,16 @@
 2. 指明上游来源与获取方式 → <https://github.com/frida/frida>（tag `17.18.0`）、<https://frida.re>；
 3. **若你改动过设备侧二进制**，LGPL-2.0 要求说明修改内容并可提供对应源码。
 
-> **待你确认**：包内设备侧二进制被命名为 `huabanxie-server`（111 MB，ELF aarch64，内含 `Frida` 字样与 `huabanxie` 标记 82 处），属于对 frida-server 的**重命名/重打包构建**。如果只是改名、未改功能，建议在此记录一句「仅重命名，未修改功能」；如果打过补丁，请注明补丁内容与源码获取方式，以满足 LGPL-2.0 第 6 条。
+> **设备侧二进制说明**：包内设备侧二进制 `huabanxie-server`（111,587,168 字节，ELF aarch64，内含 `Frida` 字样与 `huabanxie` 标记 82 处）与 pcrtool 分发的同名文件 SHA-256 完全一致（`dfbcb2d1f856967e9816a465eb0e5a9c3aab1bb75a0b9c35d33c0db1ea626938`）。据 pcrtool 使用说明，它是「由 phantom-frida 编译而来、做过一层隐藏」的 frida-server 构建，本项目**未对其做任何修改**，仅原样分发。若需要对应源码/构建方式，请向 phantom-frida 项目（或其发布方）获取。
 
-## 三、随发布包分发的 npm 依赖
+## 三、第三方依赖说明
 
-以下均位于 `runtime/node_modules/`，许可取自各自 `package.json`：
+0.5.0 起发布包不再包含任何 npm 依赖（Node.js 与 `node_modules/` 已整体移除）。
+Python 侧 frida 绑定（pip 包 `frida 17.18.0`）仅依赖标准库与随包提供的 Python 运行时；
+随包保留其 `LICENSE` 声明，协议全文为上方 LGPL-2.0 + WxWindows 例外。
 
-| 包 | 版本 | 许可 |
-|---|---|---|
-| `frida` | 17.18.0 | LGPL-2.0 WITH WxWindows-exception-3.1 |
-| `minimatch` | 10.2.6 | BlueOak-1.0.0 |
-| `brace-expansion` | 5.0.9 | MIT |
-| `balanced-match` | 4.0.4 | MIT |
-| `bindings` | 1.5.0 | MIT |
-| `file-uri-to-path` | 1.0.0 | MIT |
-
-这些包均要求保留版权与许可声明。原始 `LICENSE` 文件随包保留在各自目录内，未做删改。
-
-> 0.4.3 体积精简时已从发布包移除 frida 运行时不依赖的包（`xlsx`、`jszip`、`pako`、`lie`、
-> `immediate`、`inherits`、`readable-stream`、`safe-buffer`、`setimmediate`、`string_decoder`、
-> `util-deprecate`）。如后续重新打包，请按上述复核命令确认 `runtime/node_modules/` 中的实际清单。
-
-0.4.3 另从 PyInstaller 的 `_internal/` 中排除未使用的 `ssl` / `_ssl` / `hashlib` / `_hashlib`
-（不再分发 OpenSSL 运行库 libssl-3.dll / libcrypto-3.dll）。
+0.4.3 曾从 PyInstaller 的 `_internal/` 中排除未使用的 `ssl` / `_ssl` / `hashlib` / `_hashlib`
+（不再分发 OpenSSL 运行库 libssl-3.dll / libcrypto-3.dll），0.5.0 延续该设置。
 
 ## 四、仅用于构建、不随包分发
 
@@ -66,21 +55,21 @@
 ## 五、如何自行复核
 
 ```bash
-# 1) npm 依赖许可（源码目录没有 node_modules，需在发布包内执行）
-cd FridaFrameProbe/runtime/node_modules && for d in */; do
-  printf "%-18s %s\n" "${d%/}" "$(python -c "import json;print(json.load(open('${d}package.json')).get('license','?'))")"
-done
+# 1) 包内 frida Python 绑定声明（_frida.pyd 内含 Frida 字样）
+python - <<'PY'
+b=open('FridaFrameProbe/_internal/frida/_frida.pyd','rb').read()
+print(len(b), b.count(b'Frida'))
+PY
 
-# 2) 设备侧二进制来源确认
-#    应与 frida-server 同版本同架构，仅名称不同
+# 2) 设备侧二进制来源确认（随主包附带）
+#    应与 frida-server 同版本同架构，phantom-frida 构建
 python - <<'PY'
 b=open('FridaFrameProbe/runtime/frida/huabanxie-server','rb').read()
 print(b[:4], len(b), b.count(b'huabanxie'), b.count(b'Frida'))
 PY
 
-# 3) adb / Node 版本
+# 3) adb 版本
 FridaFrameProbe/runtime/adb/adb.exe version
-FridaFrameProbe/runtime/node/node.exe --version
 ```
 
 ## 六、许可全文位置

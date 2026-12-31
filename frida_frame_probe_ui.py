@@ -2,6 +2,17 @@
 """
 frida_frame_probe_ui.py -- run_probe.bat 的图形界面版（只读显示，不改采集）
 
+0.5.0：
+  * 采集宿主改为纯 Python（frida 17.x Python 绑定），不再需要 node.exe /
+    node_modules；打包后主程序以 `FridaFrameProbe.exe --host ...` 启动同一
+    个 exe 作为子进程，开发期用 `py frida_frame_probe_host.py ...`。
+  * 新增【Mini 窗口】：点标题栏右侧按钮进入精简小窗，只保留两个帧 + 时间
+    三个读数、置顶开关、纵向/横向布局切换与【返回主窗口】；读数与主窗口共享
+    同一组变量，实时同步；纵向/横向选择记在 ui_state.json，下次启动沿用。
+  * 设备侧 frida-server（huabanxie-base）随主包附带
+    （runtime/frida/huabanxie-server）；设备上已有该文件时优先复用，
+    缺文件时才从本机推一次。
+
 0.4.3：游戏更新后字段偏移变化，本版同步新偏移，并把取址改为 il2cpp 方法名解析
       （Elements.Battle.BattleManager.Update，按方法名查地址，不再写死 RVA）；
       界面精简：只保留三个大数字读数 + 模拟器连接 + 控制按钮 + 日志区。
@@ -66,11 +77,12 @@ frida_frame_probe_ui.py -- run_probe.bat 的图形界面版（只读显示，不
 
 运行： pyw -3.14 frida_frame_probe_ui.py   或双击 run_probe_ui.bat
 依赖： 带 tkinter 的 Python 3.14（注意默认 python 3.13 无 tkinter）
-       + probe_config.json 里的 device.node_exe / frida 模块 / adb_path
-原理： 启动 `node.exe frida_frame_probe.mjs --config ... --ui-json`
-       子进程，逐行读 stdout。PROBE_UI| 前缀 = 全量样本 JSON（不受屏幕抽样
-       影响），其余行进日志区。采集/安全性/CSV/优雅停止全部由原 host 负责。
-       不加 --ui-json 时原 run_probe.bat 行为完全不变。
+       + frida Python 绑定（开发期 pip install frida；打包版已内置）
+       + probe_config.json 里的 device.adb_path
+原理： 启动 `frida_frame_probe_host.py --config ... --ui-json`（打包版为
+       `FridaFrameProbe.exe --host --config ... --ui-json`）子进程，逐行读
+       stdout。PROBE_UI| 前缀 = 全量样本 JSON（不受屏幕抽样影响），其余行
+       进日志区。采集/安全性/CSV/优雅停止全部由 host 负责。
 """
 
 import json
@@ -91,8 +103,17 @@ if getattr(sys, "frozen", False):
 else:
     BASE = os.path.dirname(os.path.abspath(__file__))
 CFG_PATH = os.path.join(BASE, "probe_config.json")
-MJS_PATH = os.path.join(BASE, "frida_frame_probe.mjs")
+STATE_PATH = os.path.join(BASE, "ui_state.json")   # 0.5.0：记住 Mini 窗口布局（v/h）
+HOST_PATH = os.path.join(BASE, "frida_frame_probe_host.py")
 UI_PREFIX = "PROBE_UI|"
+IS_FROZEN = bool(getattr(sys, "frozen", False))
+
+# 设备侧 frida-server 随主包附带；按以下顺序查找本机副本（兼容旧版手工放置）
+SERVER_REL_CANDIDATES = (
+    os.path.join("runtime", "frida", "huabanxie-server"),
+    os.path.join("server", "huabanxie-server"),
+    "huabanxie-server",
+)
 
 # 连接模块与 UI 同目录；用 importlib 单测加载本文件时也保证可导入。
 if BASE not in sys.path:
@@ -120,6 +141,7 @@ FONT_LBL = ("Microsoft YaHei UI", 11)
 FONT_MONO = ("Consolas", 10)
 FONT_BIG = ("Consolas", 42, "bold")
 FONT_MID = ("Consolas", 20, "bold")
+FONT_MINI = ("Consolas", 30, "bold")
 
 # 0.3.5 调试模式总闸（模块级，供 _excepthook 判断是否落盘 UI 错误日志）
 DEBUG_MODE = False
@@ -143,13 +165,12 @@ def _excepthook(t, v, tb):
 class ProbeUI(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Frida 帧探针 v0.4.3 · decFrame / actFrame / restTime")
+        self.title("Frida 帧探针 v0.5.0 · decFrame / actFrame / restTime")
         self.geometry("1120x700")
         self.minsize(940, 560)
         self.configure(bg=BG)
 
         self.cfg = self._load_cfg()
-        self.node_exe = self._resolve_node()
         self.adb_path = self._resolve_adb()
         # 0.3.4：去掉 180 秒自动结束。采集持续到用户点【停止】。
 
@@ -168,6 +189,10 @@ class ProbeUI(tk.Tk):
         self.log_frozen = False
         self.frozen_logs = []
         self.dec = self.act = self.rest = None
+        self.mini = None             # 0.5.0：Mini 窗口（Toplevel）
+        self.mini_layout = self._load_mini_layout()   # "v" 纵向 / "h" 横向（跨次启动记住）
+        self._mini_cards = []
+        self._mini_body = None
 
         # 0.3.5 模拟器连接状态
         self.emu_procs = []          # emulator_adb.list_emulator_processes() 结果
@@ -183,6 +208,7 @@ class ProbeUI(tk.Tk):
         self.var_clock = tk.StringVar(value="")
         self.var_status = tk.StringVar(value="CSV: (未开始)")
         self.var_top = tk.BooleanVar(value=True)
+        self.var_mini_top = tk.BooleanVar(value=True)   # 0.5.0：Mini 窗口置顶
         self.var_autoscroll = tk.BooleanVar(value=True)
         self.var_freeze_scroll = tk.BooleanVar(value=True)
         # 0.3.5 新增
@@ -216,18 +242,20 @@ class ProbeUI(tk.Tk):
             messagebox.showerror("配置读取失败", "%s\n%s" % (CFG_PATH, e))
             return {}
 
-    def _resolve_node(self):
-        p = (self.cfg.get("device") or {}).get("node_exe") or os.path.join("runtime", "node", "node.exe")
-        if not os.path.isabs(p):
-            p = os.path.join(BASE, p)
-        return p
-
     def _resolve_adb(self):
         """adb 可执行文件由发布包自带（与 pcrtool 同一连接方式）。"""
         p = (self.cfg.get("device") or {}).get("adb_path") or os.path.join("runtime", "adb", "adb.exe")
         if not os.path.isabs(p):
             p = os.path.join(BASE, p)
         return p
+
+    def _find_local_server(self):
+        """返回本机 huabanxie-server 的第一个存在路径（主包自带在 runtime/frida/）。"""
+        for rel in SERVER_REL_CANDIDATES:
+            p = os.path.join(BASE, rel)
+            if os.path.isfile(p):
+                return p
+        return os.path.join(BASE, SERVER_REL_CANDIDATES[0])
 
     # ---------------- 界面 ----------------
     def _btn(self, parent, text, cmd, color, state="normal"):
@@ -276,6 +304,9 @@ class ProbeUI(tk.Tk):
         self.lbl_dot.pack(side="left", padx=(10, 4))
         tk.Label(hdr, textvariable=self.var_state, bg=BG, fg=MUTED,
                  font=FONT_UI).pack(side="left")
+        # 0.5.0：右上角进入 Mini 窗口（先 pack 的靠最右）
+        self.btn_mini = self._btn(hdr, "Mini 窗口", self._open_mini, "#3a4552")
+        self.btn_mini.pack(side="right", padx=(8, 0))
         tk.Label(hdr, textvariable=self.var_clock, bg=BG, fg=MUTED,
                  font=FONT_MONO).pack(side="right")
 
@@ -364,6 +395,139 @@ class ProbeUI(tk.Tk):
 
     def _toggle_top(self):
         self.attributes("-topmost", bool(self.var_top.get()))
+
+    # ---------------- 0.5.0 Mini 窗口 ----------------
+    def _build_mini(self):
+        """精简小窗：只保留方框里的两个帧 + 时间、置顶开关、布局切换与返回主窗口按钮。"""
+        m = tk.Toplevel(self)
+        m.title("Frida 帧探针 v0.5.0 · mini")
+        m.configure(bg=BG)
+        m.protocol("WM_DELETE_WINDOW", self._back_to_main)
+
+        body = tk.Frame(m, bg=BG)
+        body.pack(fill="both", expand=True, padx=12, pady=(10, 2))
+        self._mini_body = body
+        self._mini_cards = []
+        rows = (
+            ("decFrame · 累计渲染帧", BLUE, self.var_dec),
+            ("actFrame · 反推逻辑帧", GREEN, self.var_act),
+            ("restTime · 剩余时间 (s)", AMBER, self.var_rest),
+        )
+        for title, color, var in rows:
+            c = tk.Frame(body, bg=CARD, highlightbackground="#2a3542",
+                         highlightthickness=1)
+            tk.Label(c, text=title, bg=CARD, fg=color, font=FONT_SM).pack(
+                anchor="w", padx=12, pady=(6, 0))
+            tk.Label(c, textvariable=var, bg=CARD, fg=color, font=FONT_MINI).pack(
+                anchor="w", padx=12, pady=(0, 6))
+            self._mini_cards.append(c)
+
+        foot = tk.Frame(m, bg=BG)
+        foot.pack(fill="x", padx=12, pady=(6, 8))
+        tk.Checkbutton(foot, text="置顶", variable=self.var_mini_top,
+                       command=self._toggle_mini_top, bg=BG, fg=FG,
+                       selectcolor=CARD, activebackground=BG,
+                       activeforeground=FG, bd=0, font=FONT_SM).pack(side="left")
+        self.btn_mini_layout = self._btn(foot, "切换横向", self._toggle_mini_layout, "#3a4552")
+        self.btn_mini_layout.configure(padx=9, pady=3)
+        self.btn_mini_layout.pack(side="left", padx=(10, 0))
+        back = self._btn(foot, "返回主窗口", self._back_to_main, "#1f6aa5")
+        back.configure(padx=10, pady=3)
+        back.pack(side="right")
+
+        m.attributes("-topmost", bool(self.var_mini_top.get()))
+        self._apply_mini_layout(m)
+        return m
+
+    def _apply_mini_layout(self, m=None):
+        """按 self.mini_layout 重排三张读数卡：纵向堆叠 / 横向并排。"""
+        if m is None or not m.winfo_exists():
+            return
+        body = self._mini_body
+        horiz = (self.mini_layout == "h")
+        cards = self._mini_cards
+        for c in cards:
+            c.grid_forget()
+        for i in range(len(cards)):
+            body.grid_columnconfigure(i, weight=0, uniform="")
+            body.grid_rowconfigure(i, weight=0, uniform="")
+        if horiz:
+            for i, c in enumerate(cards):
+                body.grid_columnconfigure(i, weight=1, uniform="mc")
+                c.grid(row=0, column=i, sticky="nsew",
+                       padx=(0 if i == 0 else 6, 0), pady=0)
+            body.grid_rowconfigure(0, weight=1)
+            m.geometry("760x156")
+            m.minsize(600, 146)
+            self.btn_mini_layout.configure(text="切换纵向")
+        else:
+            body.grid_columnconfigure(0, weight=1)
+            for i, c in enumerate(cards):
+                body.grid_rowconfigure(i, weight=1)
+                c.grid(row=i, column=0, sticky="nsew", padx=0,
+                       pady=(0 if i == 0 else 6, 0))
+            m.geometry("320x350")
+            m.minsize(280, 336)
+            self.btn_mini_layout.configure(text="切换横向")
+
+    def _load_mini_layout(self):
+        """读取上次使用的 Mini 布局；无记录/损坏时默认纵向。"""
+        try:
+            with open(STATE_PATH, "r", encoding="utf-8") as f:
+                v = (json.load(f) or {}).get("mini_layout")
+            return "h" if v == "h" else "v"
+        except Exception:
+            return "v"
+
+    def _save_mini_layout(self):
+        """记录 Mini 布局，下次点【Mini 窗口】沿用同一布局。"""
+        try:
+            with open(STATE_PATH, "w", encoding="utf-8") as f:
+                json.dump({"mini_layout": self.mini_layout}, f, ensure_ascii=False)
+        except Exception:
+            pass
+
+    def _toggle_mini_layout(self):
+        self.mini_layout = "v" if self.mini_layout == "h" else "h"
+        self._save_mini_layout()
+        try:
+            self._apply_mini_layout(self.mini)
+        except tk.TclError:
+            pass
+
+    def _open_mini(self):
+        try:
+            if self.mini is None or not self.mini.winfo_exists():
+                self.mini = self._build_mini()
+            else:
+                self.mini.deiconify()
+            self.withdraw()                      # 主窗口暂隐，只留小窗
+            self.mini.attributes("-topmost", bool(self.var_mini_top.get()))
+            self.mini.lift()
+            self.mini.focus_force()
+        except tk.TclError:
+            pass
+
+    def _back_to_main(self):
+        try:
+            if self.mini is not None and self.mini.winfo_exists():
+                self.mini.destroy()
+        except tk.TclError:
+            pass
+        self.mini = None
+        try:
+            self.deiconify()
+            self.lift()
+            self.focus_force()
+        except tk.TclError:
+            pass
+
+    def _toggle_mini_top(self):
+        try:
+            if self.mini is not None and self.mini.winfo_exists():
+                self.mini.attributes("-topmost", bool(self.var_mini_top.get()))
+        except tk.TclError:
+            pass
 
     # ---------------- 日志 ----------------
     def _log(self, text, force_scroll=False):
@@ -571,10 +735,10 @@ class ProbeUI(tk.Tk):
         if self.running or self.preparing:
             return
         # 0.3.4：不再读取/传递自动结束秒数，host 默认永不自动结束
-        for p, name in ((self.node_exe, "node.exe"), (MJS_PATH, "frida_frame_probe.mjs")):
-            if not os.path.isfile(p):
-                messagebox.showerror("缺少文件", "%s\n%s" % (name, p))
-                return
+        # 0.5.0：打包版 host 就是本 exe（--host 进入）；开发期需要 host 模块文件
+        if not IS_FROZEN and not os.path.isfile(HOST_PATH):
+            messagebox.showerror("缺少文件", "frida_frame_probe_host.py\n%s" % HOST_PATH)
+            return
 
         self.recovering = bool(recover)
         if not recover:
@@ -591,7 +755,7 @@ class ProbeUI(tk.Tk):
 
         serial = self.connected_serial or (self.cfg.get("device") or {}).get("serial")
         fport = (self.cfg.get("device") or {}).get("frida_port") or 1234
-        local_server = os.path.join(BASE, "runtime", "frida", "huabanxie-server")
+        local_server = self._find_local_server()
 
         if emulator_adb is None:
             self._log("[准备] 连接模块不可用（%s），跳过 frida-server 检查" % _EMU_IMPORT_ERR)
@@ -641,7 +805,10 @@ class ProbeUI(tk.Tk):
                 "已尝试自动拉起但未成功。可选：\n"
                 "  1) 先点【连接模拟器】确认 ADB 在线，再点【启动采集】重试；\n"
                 "  2) 用 pcrtool 连接一次游戏（它会启动 huabanxie-base）；\n"
-                "  3) 模拟器设置里确认已开启 root。" % note)
+                "  3) 模拟器设置里确认已开启 root；\n"
+                "  4) 若提示「本机缺少 runtime/frida/huabanxie-server」：确认主包完整\n"
+                "     解压（runtime/frida/ 下应有该文件）后再重试。"
+                % note)
             return
         if res.get("started"):
             self._log("[准备] ✓ 已自动拉起设备侧 frida-server（%s）"
@@ -659,7 +826,12 @@ class ProbeUI(tk.Tk):
         # --ui-json 必须放最后（parseArgs 会把下一个非 -- 参数当作它的值）。
         # 0.3.5：连接成功则用 --serial 覆盖配置里写死的旧 serial；
         #       --debug on|off 控制本轮是否落盘日志/CSV。
-        cmd = [self.node_exe, MJS_PATH, "--config", CFG_PATH]
+        # 0.5.0：打包版 -> 同一 exe 以 --host 作为采集宿主（Python host）；
+        #       开发期  -> python frida_frame_probe_host.py
+        if IS_FROZEN:
+            cmd = [sys.executable, "--host", "--config", CFG_PATH]
+        else:
+            cmd = [sys.executable, HOST_PATH, "--config", CFG_PATH]
         if self.connected_serial:
             cmd += ["--serial", self.connected_serial]
         else:
@@ -701,7 +873,7 @@ class ProbeUI(tk.Tk):
         self.btn_stop.configure(state="normal")
         threading.Thread(target=self._reader, daemon=True).start()
         self._log(">>> 启动: " + " ".join(cmd))
-        self._log("[安全] 0.4.3 取址：被动 Interceptor 挂在 Elements.Battle.BattleManager.Update"
+        self._log("[安全] 取址：被动 Interceptor 挂在 Elements.Battle.BattleManager.Update"
                   "（按 il2cpp 方法名解析，不写死 RVA，游戏更新重编译后仍有效）；"
                   "只读参数、不写游戏内存、不扫描内存、不改战斗逻辑。")
         self._log("[刷新] 战斗切换由游戏自己把新 bm 送过来（bm-change）；"
@@ -928,5 +1100,11 @@ class ProbeUI(tk.Tk):
 
 
 if __name__ == "__main__":
+    # 0.5.0：打包后的同一个 exe 以 `--host ...` 启动时直接进入采集宿主
+    if "--host" in sys.argv[1:]:
+        _argv = list(sys.argv[1:])
+        del _argv[_argv.index("--host")]
+        import frida_frame_probe_host as _host
+        sys.exit(_host.main(_argv))
     sys.excepthook = _excepthook
     ProbeUI().mainloop()

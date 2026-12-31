@@ -2,19 +2,22 @@
 
 > 通过 Frida 被动 hook 读取《公主连结 Re:Dive》战斗（模拟器）的**渲染帧 / 逻辑帧 / 剩余时间**，Win64 图形界面 + 命令行双形态。
 
-当前版本：**v0.4.3**　·　Windows x64
+当前版本：**v0.5.0**　·　Windows x64
 
 ---
 
 ## 下载（开箱即用，无需安装环境）
 
-**[FridaFrameProbe_v0.4.3_win64.7z](https://github.com/Miku-H/FridaFrameProbe/releases/download/v0.4.3/FridaFrameProbe_v0.4.3_win64.7z)**　（约 92 MB）
+**[FridaFrameProbe_v0.5.0_win64.7z](https://github.com/Miku-H/FridaFrameProbe/releases/download/v0.5.0/FridaFrameProbe_v0.5.0_win64.7z)**　（约 68.1 MB）
 
-解压到任意目录 → 双击 `FridaFrameProbe.exe`。包内已含 Python 3.14、tkinter、Node.js、frida 原生模块、adb 与设备侧 frida-server，无需另装任何东西；并随包附带 `LICENSE`、`THIRD_PARTY_NOTICES.md` 与 `LICENSES/`。
 
-SHA-256：`d4e3713ef89257474299516a97c32848962270de6beee4929b88bd1f7b711f89`
+解压到任意目录 → 双击 `FridaFrameProbe.exe`。包内已含 Python 3.14、tkinter、frida Python 绑定（`frida 17.18.0`）、adb 与设备侧 frida-server（`runtime/frida/huabanxie-server`），无需另装任何东西；并随包附带 `LICENSE`、`THIRD_PARTY_NOTICES.md` 与 `LICENSES/`。
+
+- 主包 SHA-256：`85b40ca1b1d9b0ee99650a975d8c8adbd4989963d02de847432bd6619965fc54`
 
 > 发布包体积较大（含运行时），因此只挂在 [Releases](https://github.com/Miku-H/FridaFrameProbe/releases) 上，**不进入 git 历史**；本仓库只保存源码。全部版本见 Releases 页。
+>
+> 0.5.0 起不再内置 Node.js 与 `node_modules/`（采集宿主改为纯 Python）；设备侧 frida-server 随主包附带，整包体积较 0.4.3 明显缩小。
 
 ---
 
@@ -30,6 +33,7 @@ SHA-256：`d4e3713ef89257474299516a97c32848962270de6beee4929b88bd1f7b711f89`
 
 0.4.3 起界面精简为「三个大数字读数 + 模拟器连接 + 控制按钮 + 日志区」，
 换算面板（L_exact / L_dll / L_render / gap）与 Δ/速率/seq/bm 辅助行已移除。
+0.5.0 新增 **Mini 窗口**：标题栏右侧【Mini 窗口】进入，只保留三个读数 + 置顶 + 纵向/横向布局切换 + 【返回主窗口】。
 
 > `decFrame` 与 `actFrame` 是两个不同计数器、基数不同，**绝对值不可直接比较**；打轴用 `actFrame`。
 
@@ -39,22 +43,25 @@ SHA-256：`d4e3713ef89257474299516a97c32848962270de6beee4929b88bd1f7b711f89`
 - **不扫内存**：没有 `Memory.scanSync`，也不遍历 `rw-` 大块 —— 早期的全堆扫描会饿死 Unity 主线程（实测 `Skipped 57~60 frames!`）并导致进程被系统清理。
 - **热路径极轻**：同一 `self` / `arg0` 时只做一次指针比较就返回；映射表查询仅在「来源变了」时做一次；每帧不 `send`、不读浮点、不分配对象。
 - **多场连打**：一场结束后帧号停住并等待下一场，进战斗自动重新捕获，无需点停止。
-- **自带运行时**：发布版内含 Python 3.14、tkinter、Node.js、frida 原生模块、adb 与设备侧 frida-server，无需另装环境。
+- **Mini 小窗**：只留两个帧 + 时间三个读数，可置顶、可切换纵向/横向布局，读数与主窗口实时同步。
+- **自带运行时**：发布版内含 Python 3.14、tkinter、frida Python 绑定、adb；无需另装环境（设备侧 frida-server 随包附带）。
 - **不打断 pcrtool**：不抢占已存在的 `tcp:1234` 转发，不重启已在运行的 frida-server，不 `adb root`。
 
 ## 源码结构
 
 ```
-frida_frame_probe_ui.py   图形界面（tkinter），负责模拟器检测、启动/停止采集与三个读数显示
-emulator_adb.py           模拟器与 adb 探测：MuMu / 雷电 / 蓝叠等实例枚举、PID 与端口映射
-frida_frame_probe.mjs     采集宿主（Node），拉起 frida、注入 agent、解析样本并输出
-frida_frame_probe.js      注入游戏进程的 agent 脚本（il2cpp 方法名解析 + 被动 hook + 字段读取）
-probe_config.json         配置：hook 取址（il2cpp 方法名）、字段偏移、轮询间隔、frida 端口、设备侧路径
-run_probe.bat             命令行启动（开发用，需自行指定 node.exe 路径）
-run_probe_ui.bat          图形界面启动（开发用）
-使用说明.txt               完整使用与排障说明
-更新日志.txt               版本历史
+frida_frame_probe_ui.py      图形界面（tkinter）：模拟器检测、启动/停止采集、三个读数、Mini 窗口
+frida_frame_probe_host.py    采集宿主（纯 Python + frida 绑定）：拉起 frida、注入 agent、解析样本并输出
+emulator_adb.py              模拟器与 adb 探测：MuMu / 雷电 / 蓝叠等实例枚举、PID 与端口映射、frida-server 拉起
+frida_frame_probe.js         注入游戏进程的 agent 脚本（il2cpp 方法名解析 + 被动 hook + 字段读取）
+probe_config.json            配置：hook 取址（il2cpp 方法名）、字段偏移、轮询间隔、frida 端口、设备侧路径
+run_probe.bat                命令行启动（开发用，py -3.14 + frida pip 绑定）
+run_probe_ui.bat             图形界面启动（开发用）
+使用说明.txt                  完整使用与排障说明
+更新日志.txt                  版本历史
 ```
+
+> `frida_frame_probe.mjs` 为 0.4.x 及以前的 Node 宿主，0.5.0 起已被 `frida_frame_probe_host.py` 取代，发布包不再包含。
 
 ## 快速开始（发布版）
 
@@ -65,19 +72,21 @@ run_probe_ui.bat          图形界面启动（开发用）
 
 战斗中也可以直接启动采集（被动 hook 常驻，立即捕获当前对象）；进战斗前启动则等第一场 Update 自动捕获。
 
+> 若提示「本机缺少 runtime/frida/huabanxie-server」：确认主包已完整解压（`runtime/frida/huabanxie-server` 随包提供）。
+
 ## 从源码运行（开发）
 
 设备侧前提：模拟器已 root，且 frida-server 监听 `0.0.0.0:1234`（端口见 `probe_config.json` 的 `frida_port`）。
 
 ```bat
 :: 图形界面
-python frida_frame_probe_ui.py
+pyw -3.14 frida_frame_probe_ui.py
 
 :: 命令行（无界面，按 Q 优雅停止）
-node frida_frame_probe.mjs --config probe_config.json --release
+py -3.14 frida_frame_probe_host.py --config probe_config.json --release
 ```
 
-需要：Python 3.10+（tkinter）、Node.js 18+、`npm i frida`（原生模块需与 frida-server 版本匹配）、adb。发布版已将这些全部随包提供。
+需要：Python 3.10+（tkinter）与 `pip install frida`（本项目按 `frida 17.18.0` 验证，版本需与设备侧 frida-server 匹配）、adb。发布版已将这些随包提供。
 
 手动部署设备侧（把 `<serial>` 换成实际地址，如 `127.0.0.1:16448`）：
 
@@ -119,13 +128,12 @@ adb -s <serial> shell "su -c '/data/local/tmp/huabanxie-base -l 0.0.0.0:1234 -D'
 
 ## 版本
 
-见 [更新日志.txt](更新日志.txt)。版本号自 0.4.2 起统一为 `0.x.y` 体例（原 4.1 → 0.4.1）；最新 0.4.3 适配游戏更新并精简界面/体积。
+见 [更新日志.txt](更新日志.txt)。版本号自 0.4.2 起统一为 `0.x.y` 体例（原 4.1 → 0.4.1）；最新 0.5.0 改用纯 Python 采集宿主、新增 Mini 窗口，并移除 Node.js 运行时（设备侧 frida-server 随主包附带）。
 
 ## 许可
 
 本项目代码以 **MIT** 许可发布，全文见 [LICENSE](LICENSE)。
 
-发布包内含的第三方组件（Frida、Node.js、Python、Tcl/Tk、adb 及若干 npm 依赖）各自的许可与义务，见 **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**；协议全文在 [`LICENSES/`](LICENSES)。
+发布包内含的第三方组件（Frida Python 绑定、Python、Tcl/Tk、adb，以及随包的设备侧 frida-server）各自的许可与义务，见 **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**；协议全文在 [`LICENSES/`](LICENSES)。
 
-关键一点：frida 采用 `LGPL-2.0 WITH WxWindows-exception-3.1`，该例外**允许以自有条款分发其二进制**，因此本项目可以保持 MIT，不会被要求整体开源。设备侧 frida-server 若做过修改，需按 LGPL-2.0 说明修改内容并可提供对应源码——详见第三方声明第二节。
-
+关键一点：frida 采用 `LGPL-2.0 WITH WxWindows-exception-3.1`，该例外**允许以自有条款分发其二进制**，因此本项目可以保持 MIT，不会被要求整体开源。设备侧 frida-server（phantom-frida 构建）若做过修改，需按 LGPL-2.0 说明修改内容并可提供对应源码——详见第三方声明第二节。

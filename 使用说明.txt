@@ -1,15 +1,9 @@
-Frida 帧探针 · 发布版 v0.4.3
+Frida 帧探针 · 发布版 v0.5.0
 ================================================================
-
-【版本说明】
-本版为 0.4.3。版本号统一为 0.x.y 体例（原 4.1 → 0.4.1，更早版本见更新日志）。
-0.4.3：适配 2026-12 游戏更新后的字段偏移与取址（改用 il2cpp 方法名解析，不再写死
-RVA），界面精简为「三个读数 + 模拟器连接 + 控制按钮 + 日志区」。
-完整的历史更新记录见同目录「更新日志.txt」，本文件只保留使用相关内容。
 
 【启动】
 双击 FridaFrameProbe.exe 即可。无需安装 Python、Node.js、ADB 或任何运行库；
-Python 3.14 运行时、tkinter、Node.js、frida 原生模块、adb、配置与资源均已随包提供。
+Python 3.14 运行时、tkinter、frida Python 绑定、adb、配置与资源均已随包提供。
 
 【使用步骤】
 1. 启动模拟器并打开《公主连结》。
@@ -24,6 +18,10 @@ Python 3.14 运行时、tkinter、Node.js、frida 原生模块、adb、配置与
    * 一场打完：帧号停住、状态栏「本场已结束 · 等下一场（hook 常驻）」，
      这是正常现象 —— 下一场开始会自动重新捕获并重置换算基准。
    * 多场战斗不需要点停止，直接进入下一场战斗会自动重新读帧。
+   * 标题栏右侧【Mini 窗口】：切入精简小窗（只显示三个读数 + 置顶开关 +
+    纵向/横向布局切换 + 【返回主窗口】），读数与主窗口实时同步；
+    点小窗右上角关闭同样返回主窗口。纵向/横向选择会被记住（程序目录下
+    ui_state.json），下次再进 Mini 窗口沿用上次的选择。
    **********************************************************************************
      不建议在战斗中启动，不建议在战斗中启动，不建议在战斗中启动，不建议在战斗中启动
    	 不建议在战斗中启动，不建议在战斗中启动，不建议在战斗中启动，不建议在战斗中启动
@@ -41,10 +39,8 @@ restTime  剩余时间(s) = *(bm+0x1f8)                       [LOGIC 样本]
 注意：decFrame 与 actFrame 是不同计数器、不同基数，绝对值与 Δ 仅供参考，
 不可直接比较。打轴请用 actFrame。
 另：同一 bm 内帧号严格单调；出现倒退会被 host 记为 [GUARD] 并作废
-换算基准（正常采集不应出现）。0.4.0 换场时基准由 bm-change 自动重置。
-
-（0.4.3 起界面已移除换算面板、警告条与 Δ/速率/seq/bm 辅助指标行，
- 只保留上面三个大数字读数；换算口径等细节见更新日志历史记录。）
+换算基准（正常采集不应出现）；换场时基准由 bm-change 自动重置。
+界面只保留上面三个大数字读数。
 
 【调试模式】
 默认关闭：不写任何日志文件与 CSV，采集与屏幕显示照常。
@@ -56,19 +52,23 @@ PC 侧已全部自带；设备侧需要：
   - 模拟器已 root；
   - frida-server 正在监听 0.0.0.0:1234（端口见 probe_config.json 的 frida_port）。
 
-0.3.9 起这两件事由【启动采集】自动完成：先只读检测，未运行则自动拉起
-（二进制缺了会用随包的 runtime\frida\huabanxie-server 推送）。
-0.4.1 起检测口径收严：只有「端口处于 LISTEN」才算就绪；「进程在但没监听」的
-残留实例会先被清理再拉起。只有拿不到 root 时才会失败并弹窗说明。
+这两件事由【启动采集】自动完成：先只读检测，未运行则自动拉起
+（设备上缺二进制时会用本机 runtime\frida\huabanxie-server 推送一次）。
+设备侧二进制随主包附带（runtime\frida\huabanxie-server），无需单独下载；
+若设备上已有 /data/local/tmp/huabanxie-base（以前装过或 pcrtool 装过），直接复用。
+检测口径：只有「端口处于 LISTEN」才算就绪；「进程在但没监听」的残留实例
+会先被清理再拉起。只有拿不到 root 时才会失败并弹窗说明。
 
 如果状态栏出现「未能启动 · 设备侧 frida-server 起不来」（host 退出码 3）：
   - 程序已自动重试 4 次 + 自动恢复 1 轮，说明服务确实起不来；
   - 用 pcrtool 连接一次游戏（它会拉起 huabanxie-base），再点【启动采集】；
   - 或在模拟器设置里确认已开启 root；
+  - 若提示「本机缺少 runtime/frida/huabanxie-server」：确认主包完整解压（runtime\frida\ 下应有该文件）；
   - 手动排查：adb -s <serial> shell "ps -A | grep huabanxie"
               adb -s <serial> shell "cat /proc/net/tcp | grep 04D2"（要看 0A 行）
 
 需要手动部署时（把 <serial> 换成实际地址，例如 127.0.0.1:16448）：
+（先确认 runtime\frida\huabanxie-server 存在，主包自带）
 
   runtime\adb\adb.exe connect <serial>
   runtime\adb\adb.exe -s <serial> push runtime\frida\huabanxie-server /data/local/tmp/huabanxie-base
@@ -83,26 +83,23 @@ adb 本身已是 root 模式时，上面的 su -c 可省略，直接执行二进
 tcp:1234 转发，两边可共存）；也可先关闭 pcrtool 再启动采集。
 
 【目录结构】
-FridaFrameProbe.exe      主程序（双击启动）
-_internal\               Python 3.14 运行时 + tkinter（打包器生成）
+FridaFrameProbe.exe      主程序（双击启动；GUI 内部以 `FridaFrameProbe.exe --host ...` 作采集子进程）
+_internal\               Python 3.14 运行时 + tkinter + frida Python 绑定（frida\_frida.pyd）
 probe_config.json        配置（device.* 路径均为相对本目录）
-frida_frame_probe.mjs    采集宿主（Node）
 frida_frame_probe.js     注入游戏进程的 agent 脚本
-runtime\node\node.exe    Node.js 运行时
-runtime\node_modules\    frida 原生模块及依赖
 runtime\adb\             adb.exe 及所需 DLL
-runtime\frida\           设备侧 frida-server 二进制
-run_probe_cli.bat        （可选）无界面命令行启动方式
+ui_state.json            （自动生成）Mini 窗口布局记忆（纵向/横向）
+runtime\frida\           设备侧 frida-server：huabanxie-server（随主包附带）
 使用说明.txt             本文件
-更新日志.txt             版本历史（0.4.3 及以前）
+更新日志.txt             版本历史（0.5.0 及以前）
 LICENSE                  本项目 MIT 许可
-THIRD_PARTY_NOTICES.md   第三方组件许可溯源（Frida / Node / Python / Tk / adb 等）
+THIRD_PARTY_NOTICES.md   第三方组件许可溯源（Frida / Python / Tk / adb 等）
 LICENSES\                协议全文（LGPL-2.0、WxWindows 例外、Apache-2.0、MIT）
 
 【安全性】
-* 取址方式：0.4.3 起只有一个常驻被动 Interceptor，挂在
+* 取址方式：只有一个常驻被动 Interceptor，挂在
     Elements.Battle.BattleManager.Update（按 il2cpp 方法名动态解析地址，
-    不再写死 RVA；onEnter: bm = args[0]）
+    不写死 RVA；onEnter: bm = args[0]）
   只读参数、只做指针赋值，不改写任何游戏指令语义，也不写游戏内存。
   字段偏移同步到 2026-12 游戏更新后布局：decFrame 帧计数 0x1e0/0x1e4、
   restTime 0x1f8、startRemainTime 0x17c、dtFixed 0x2a8。
@@ -110,15 +107,15 @@ LICENSES\                协议全文（LGPL-2.0、WxWindows 例外、Apache-2.0
   映射表查询（Process.findRangeByAddress）只在「来源变了」时做一次；
   不在每帧 send、读浮点或分配对象。
 * 全程不做内存扫描：既没有 Memory.scanSync，也没有 enumerateRanges 遍历。
-  0.3.6~0.3.9 那种「每秒扫全部 rw- 大块」会饿死 Unity 主线程
+  每秒扫全部 rw- 大块会饿死 Unity 主线程
   （实测 Choreographer "Skipped 57~60 frames!"），随后进程被系统清理 ——
-  这正是本版要消除的闪退源。
+  这正是本工具要消除的闪退源。
 * 不抢占已存在的 adb tcp:1234 转发（按本机端口判断，与 serial 无关），
   不主动 removeRemoteDevice，不无条件 adb disconnect，不 adb root、
   不 spawn 第二个游戏实例。
 * frida-server：已在跑就只读复用、绝不重启（重启会打断 pcrtool 的 session，
   使其 unload/revert 热点 hook 而闪退）；只在「端口没有 LISTEN」时才拉起，
-  且不用 adb root 提权。0.4.1 会清掉「进程在但没 LISTEN」的假死实例 ——
+  且不用 adb root 提权。会清掉「进程在但没 LISTEN」的假死实例 ——
   这种实例占着 socket 却不 accept，是「刚点采集就 Connection closed」的常见来源。
 * attach 前会先看 /proc/<pid>/maps 里有没有 libil2cpp.so：
   没有 = 游戏还在启动，采集进入等待态（不报错、不闪退），加载完自动继续。
@@ -131,16 +128,17 @@ LICENSES\                协议全文（LGPL-2.0、WxWindows 例外、Apache-2.0
     capture.poll_ms          读字段间隔，默认 5ms（120/180FPS 可调 2~3）
     capture.bm_validate_ms   bm 复核节拍，默认 500ms
     capture.bm_stall_ms      帧号停滞多久算「本场结束」，默认 8000ms
-    hooks.render.at          取址方式：0.4.3 起默认 {"by":"il2cpp","ns":"Elements.Battle",
+    hooks.render.at          取址方式：默认 {"by":"il2cpp","ns":"Elements.Battle",
                              "cls":"BattleManager","method":"Update","argc":0}，
                              按方法名解析函数地址，游戏更新重编译不会失配；如需固定地址
                              可改回 {"by":"offset","value":"0x<ADDR>"}
 * pcrtool 与本工具共用同一个 frida-server 时互不影响（同一 session 各自 attach）。
 
-【命令行方式（可选）】
-双击 run_probe_cli.bat，或在本目录执行：
-  runtime\node\node.exe frida_frame_probe.mjs --config probe_config.json --release
-按 Q 优雅停止。不带 --release 时会输出完整诊断横幅（排查用）。
+【命令行方式（可选，排障用）】
+发布版主程序是窗口程序，日常请直接双击使用。需要原始 stdout（或自动化）时：
+  源码目录： py -3.14 frida_frame_probe_host.py --config probe_config.json --release --debug on
+  打包版：   FridaFrameProbe.exe --host --config probe_config.json --release --debug on > host_out.txt 2>&1
+（--host 与 GUI 内部启动采集时调用的完全相同；不带 --release 会输出完整诊断横幅。）
 
 【现象对照（排障用）】
 * 状态栏「等待进入战斗（BM 未捕获）」= 正常：hook 已挂好，等这场战斗第一次
@@ -148,7 +146,7 @@ LICENSES\                协议全文（LGPL-2.0、WxWindows 例外、Apache-2.0
 * 状态栏「本场已结束 · 等下一场」= 正常：这一场打完了，帧号不再推进；
   进下一场会自动重新捕获并重置换算基准。
 * 状态栏「未能启动 · 设备侧 frida-server 起不来」= 见【设备侧前提】里的处理步骤。
-* 日志里 scan_rounds 一直为 0、hook_acquire=yes(passive x1) = 本版正常状态。
+* 日志里 scan_rounds 一直为 0、hook_acquire=yes(passive x1) = 正常状态。
 
 【注意】
 所有地址/偏移均针对特定游戏版本，仅请在自有或授权环境中使用。

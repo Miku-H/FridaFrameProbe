@@ -813,6 +813,7 @@ def ensure_frida_server(adb_path, serial, port=1234, local_server=None,
         if not local_server or not os.path.isfile(local_server):
             return {"ok": False, "started": False,
                     "note": "设备上没有 %s，且本机缺少 runtime/frida/huabanxie-server"
+                            "（请确认主包已完整解压，runtime/frida/ 下应有该文件）"
                             % FRIDA_SERVER_REMOTE}
         mb = os.path.getsize(local_server) / 1048576.0
         log("        设备上无 frida-server -> 推送本机副本（%.0f MB，首次较慢）…" % mb)
