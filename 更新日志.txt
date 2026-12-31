@@ -1,6 +1,45 @@
 Frida 帧探针 · 更新日志
 ================================================================
 
+0.4.3（2026-12-31）
+----------------------------------------------------------------
+游戏 2026-12-30 更新后 libil2cpp.so 重新编译，旧写死 RVA 失效 → 读不到渲染帧。
+本次：适配新版 + 精简界面与体积。
+
+1) 取址改为 il2cpp 方法名解析（不再写死 RVA）：
+     hooks.render.at = {"by":"il2cpp","ns":"Elements.Battle",
+                        "cls":"BattleManager","method":"Update","argc":0}
+   通过 libil2cpp 导出 API（il2cpp_domain_get / il2cpp_domain_assembly_open /
+   il2cpp_assembly_get_image / il2cpp_class_from_name /
+   il2cpp_class_get_method_from_name）按命名空间+类名+方法名+参数个数查
+   MethodInfo，取首字段 methodPointer 作为 hook 地址。只要类名/方法名不变，
+   游戏更新重编译后仍指向正确函数；失败时仍可按旧方式 by:"offset" 指定。
+   logic hook（il2cpp+0x4bc1fce，this+0x160）取消：Update 一个被动 hook
+   已能稳定给出 bm（this = args[0]），少挂一个热点。
+
+2) 字段偏移同步到新版 BattleManager 布局（用 il2cpp 字段表 + 现场值核对）：
+     decFrame 帧计数(ObscuredInt，XOR 两 int)   0x1d0/0x1d4 → 0x1e0/0x1e4
+     restTime 剩余时间(float)                   0x1e8 → 0x1f8
+     startRemainTime (float)                    0x16c → 0x17c
+     dtFixed 帧步长(float≈1/60)                 0x288 → 0x2a8
+   scan 备用模式的 dt 特征偏移同步：0x288/0x289 → 0x2a8/0x2a9。
+   校验口径：FrameCount=444444^445463=1227、restTime=73.7、startRemainTime=90、
+   dtFixed=0.0166667（与旧版语义一致）。
+
+3) 界面精简（按用户截图红框，全部去掉）：
+     * 三卡片下的公式/说明两行
+     * 「decFrame 与 actFrame 不可混看」警告条
+     * 「渲染帧 → 逻辑帧换算」面板 + 权威说明
+     * 「Δ / RENDER /s / LOGIC /s / seq / bm」辅助指标行
+   只保留：三个大数字读数、模拟器连接、按钮行、日志区。窗口 1120x880 → 1120x700。
+
+4) 体积精简：
+     * 删除 runtime/node_modules 中 frida 运行时不依赖的包
+       (xlsx/jszip/pako/lie/immediate/readable-stream/inherits/safe-buffer/
+        setimmediate/string_decoder/util-deprecate)（约 -10MB）
+     * PyInstaller 排除未使用的 ssl/_ssl/hashlib/_hashlib（_internal 24MB → 18MB）
+
+
 0.4.2（2026-12-02）
 ----------------------------------------------------------------
 本次维护版本。

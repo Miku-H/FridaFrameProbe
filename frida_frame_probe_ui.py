@@ -2,23 +2,14 @@
 """
 frida_frame_probe_ui.py -- run_probe.bat 的图形界面版（只读显示，不改采集）
 
+0.4.3：游戏更新后字段偏移变化，本版同步新偏移，并把取址改为 il2cpp 方法名解析
+      （Elements.Battle.BattleManager.Update，按方法名查地址，不再写死 RVA）；
+      界面精简：只保留三个大数字读数 + 模拟器连接 + 控制按钮 + 日志区。
+
 三个大数字分别显示：
-  decFrame  累计渲染帧 = *(bm+0x1d4) ^ *(bm+0x1d0)        [RENDER 样本]
+  decFrame  累计渲染帧 = *(bm+0x1e4) ^ *(bm+0x1e0)        [RENDER 样本]
   actFrame  反推逻辑帧 = round((init_rest - rest)/dtFixed) [LOGIC 样本]
-  restTime  剩余时间(s)= *(bm+0x1e8)  float32              [LOGIC 样本]
-
-!! decFrame 与 actFrame 是【不同计数器、不同基数】，绝对值和 Δ 只作参考，
-   不可直接比较。此前「3009 突然变 1430」的误读就是把两行混看造成的。
-
-0.3.4：参考 repoA/repoB 的 C# 源码与 AutoTimeline 的换算实现后，
-     把「渲染帧→逻辑帧」换算套用到本程序（换算由 host 侧派生，本 UI 只显示）：
-       L_exact  = actFrame                        [权威，打轴用这个]
-       L_dll    = int(90 - rest) * 60            [复刻 DLL getLFrame，整秒量化]
-       L_render = decFrame - delta0              [渲染帧减基准差对齐]
-       delta0   = decFrame0 - actFrame0          [首次成对样本自动取]
-       gap      = L_render - actFrame            [演出/暂停时变大]
-     60FPS 且逻辑未时停时 L_render≈L_exact；一旦脱钩只能信 L_exact。
-     CSV 追加列 l_dll/delta0/l_render/gap，与屏幕显示同源、可追溯。
+  restTime  剩余时间(s)= *(bm+0x1f8)  float32              [LOGIC 样本]
 
 0.3.5：修复「重启模拟器后无法连接」+ 调试模式开关
      - 新增「模拟器 PID」下拉框 + 「连接模拟器」按钮 + 「刷新」+ 手动地址兜底。
@@ -91,7 +82,6 @@ import threading
 import time
 import traceback
 import tkinter as tk
-from collections import deque
 from tkinter import messagebox, ttk
 
 # 打包成 exe 后 __file__ 位于 PyInstaller 运行时目录，
@@ -153,9 +143,9 @@ def _excepthook(t, v, tb):
 class ProbeUI(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Frida 帧探针 v0.4.2 · decFrame / actFrame / restTime")
-        self.geometry("1120x880")
-        self.minsize(940, 760)
+        self.title("Frida 帧探针 v0.4.3 · decFrame / actFrame / restTime")
+        self.geometry("1120x700")
+        self.minsize(940, 560)
         self.configure(bg=BG)
 
         self.cfg = self._load_cfg()
@@ -177,7 +167,6 @@ class ProbeUI(tk.Tk):
         self.last_sample_at = None
         self.log_frozen = False
         self.frozen_logs = []
-        self.rate = {"render": deque(), "logic": deque()}
         self.dec = self.act = self.rest = None
 
         # 0.3.5 模拟器连接状态
@@ -190,20 +179,9 @@ class ProbeUI(tk.Tk):
         self.var_dec = tk.StringVar(value="--")
         self.var_act = tk.StringVar(value="--")
         self.var_rest = tk.StringVar(value="--")
-        self.var_delta = tk.StringVar(value="--")
-        self.var_rrate = tk.StringVar(value="0")
-        self.var_lrate = tk.StringVar(value="0")
-        self.var_seq = tk.StringVar(value="--")
-        self.var_bm = tk.StringVar(value="--")
-        # 0.3.4 逻辑帧换算（host 侧派生，与 CSV 追加列同源）
-        self.var_lrender = tk.StringVar(value="--")
-        self.var_gap = tk.StringVar(value="--")
-        self.var_ldll = tk.StringVar(value="--")
-        self.var_delta0 = tk.StringVar(value="--")
         self.var_state = tk.StringVar(value="未启动")
         self.var_clock = tk.StringVar(value="")
         self.var_status = tk.StringVar(value="CSV: (未开始)")
-        self.var_freeze = tk.StringVar(value="")
         self.var_top = tk.BooleanVar(value=True)
         self.var_autoscroll = tk.BooleanVar(value=True)
         self.var_freeze_scroll = tk.BooleanVar(value=True)
@@ -263,16 +241,12 @@ class ProbeUI(tk.Tk):
                               bg=BG, fg=FG, selectcolor=CARD, activebackground=BG,
                               activeforeground=FG, bd=0, font=FONT_SM)
 
-    def _card(self, parent, col, title, color, var, formula, note):
+    def _card(self, parent, col, title, color, var):
         c = tk.Frame(parent, bg=CARD, highlightbackground="#2a3542", highlightthickness=1)
         c.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 6, 0))
         tk.Label(c, text=title, bg=CARD, fg=color, font=FONT_LBL).pack(
             anchor="w", padx=14, pady=(12, 2))
         tk.Label(c, textvariable=var, bg=CARD, fg=color, font=FONT_BIG).pack(
-            anchor="w", padx=14)
-        tk.Label(c, text=formula, bg=CARD, fg=MUTED, font=FONT_MONO).pack(
-            anchor="w", padx=14, pady=(2, 0))
-        tk.Label(c, text=note, bg=CARD, fg=MUTED, font=FONT_SM).pack(
             anchor="w", padx=14, pady=(0, 12))
         return c
 
@@ -310,45 +284,9 @@ class ProbeUI(tk.Tk):
         cards.pack(fill="x", padx=14, pady=6)
         for i in range(3):
             cards.columnconfigure(i, weight=1, uniform="c")
-        self._card(cards, 0, "decFrame · 累计渲染帧", BLUE, self.var_dec,
-                   "= *(bm+0x1d4) ^ *(bm+0x1d0)", "RENDER 样本 · XOR 帧计数（已渲染到第几帧）")
-        self._card(cards, 1, "actFrame · 反推逻辑帧", GREEN, self.var_act,
-                   "= round((init_rest − rest) / dt_fixed)", "LOGIC 样本 · 由剩余时间推算")
-        self._card(cards, 2, "restTime · 剩余时间 (s)", AMBER, self.var_rest,
-                   "= *(bm+0x1e8)  float32", "LOGIC 样本 · 战斗剩余秒数")
-
-        # 醒目提示：两类帧号不可混看
-        warn = tk.Frame(self, bg=PANEL)
-        warn.pack(fill="x", padx=14, pady=(2, 6))
-        tk.Label(warn, text="⚠ decFrame 与 actFrame 是不同计数器、不同基数：绝对值与 Δ 只作参考，"
-                            "不可直接比较（勿把 actFrame 当成 decFrame 回退）。\n"
-                            "   打轴请用 actFrame（剩余时间反推，权威）；L_render 是渲染帧减基准差的换算值，"
-                            "仅在 60FPS 且逻辑未时停时 ≈ actFrame。",
-                 bg=PANEL, fg=AMBER, font=FONT_SM, anchor="w",
-                 justify="left").pack(fill="x", padx=10, pady=6)
-
-        # ---- 0.3.4 渲染帧 -> 逻辑帧换算面板（反编译三方后套用） ----
-        cv = tk.Frame(self, bg=PANEL)
-        cv.pack(fill="x", padx=14, pady=(2, 6))
-        tk.Label(cv, text="渲染帧 → 逻辑帧换算   (repoA/repoB C# 源码 + 本地 DLL IL)",
-                 bg=PANEL, fg=FG, font=FONT_UI).pack(anchor="w", padx=10, pady=(8, 0))
-        cvrow = tk.Frame(cv, bg=PANEL)
-        cvrow.pack(fill="x", padx=10, pady=(2, 2))
-        for label, var, color in (
-            ("L_render = decFrame − Δ0", self.var_lrender, BLUE),
-            ("gap = L_render − actFrame", self.var_gap, AMBER),
-            ("L_dll = int(90−rest)×60", self.var_ldll, MUTED),
-            ("Δ0 基准 (自动)", self.var_delta0, MUTED),
-        ):
-            f = tk.Frame(cvrow, bg=PANEL)
-            f.pack(side="left", padx=(0, 22), pady=4)
-            tk.Label(f, text=label, bg=PANEL, fg=MUTED, font=FONT_SM).pack(anchor="w")
-            tk.Label(f, textvariable=var, bg=PANEL, fg=color, font=FONT_MID).pack(anchor="w")
-        tk.Label(cv, text="权威 L_exact = actFrame = round((initRest − rest)/dtFixed)，"
-                         "来自游戏内存，不硬编码 90。演出/暂停时 rest 冻结而渲染帧继续走，"
-                         "gap 会变大 —— 此时只能信 actFrame。",
-                 bg=PANEL, fg=MUTED, font=FONT_SM, anchor="w",
-                 justify="left").pack(fill="x", padx=10, pady=(0, 8))
+        self._card(cards, 0, "decFrame · 累计渲染帧", BLUE, self.var_dec)
+        self._card(cards, 1, "actFrame · 反推逻辑帧", GREEN, self.var_act)
+        self._card(cards, 2, "restTime · 剩余时间 (s)", AMBER, self.var_rest)
 
         # ---- 0.3.5 模拟器连接：PID 下拉 + 连接按钮（复用 pcrtool ADB 连接方式） ----
         conn = tk.Frame(self, bg=PANEL)
@@ -383,27 +321,6 @@ class ProbeUI(tk.Tk):
         self.ent_manual.pack(side="left", padx=(8, 4))
         tk.Label(c3, text="如 127.0.0.1:7555（下拉为空或端口特殊时的兜底）",
                  bg=PANEL, fg=MUTED, font=FONT_SM).pack(side="left", padx=(4, 0))
-
-        # 辅助指标
-        m = tk.Frame(self, bg=PANEL)
-        m.pack(fill="x", padx=14, pady=4)
-        for label, var, color in (
-            ("Δ (dec − act)", self.var_delta, FG),
-            ("RENDER /s", self.var_rrate, BLUE),
-            ("LOGIC /s", self.var_lrate, GREEN),
-            ("seq", self.var_seq, FG),
-        ):
-            f = tk.Frame(m, bg=PANEL)
-            f.pack(side="left", padx=14, pady=8)
-            tk.Label(f, text=label, bg=PANEL, fg=MUTED, font=FONT_SM).pack(anchor="w")
-            tk.Label(f, textvariable=var, bg=PANEL, fg=color, font=FONT_MID).pack(anchor="w")
-        f = tk.Frame(m, bg=PANEL)
-        f.pack(side="left", padx=14, pady=8)
-        tk.Label(f, text="bm", bg=PANEL, fg=MUTED, font=FONT_SM).pack(anchor="w")
-        tk.Label(f, textvariable=self.var_bm, bg=PANEL, fg=FG,
-                 font=FONT_MONO).pack(anchor="w")
-        tk.Label(m, textvariable=self.var_freeze, bg=PANEL, fg=AMBER,
-                 font=FONT_UI).pack(side="right", padx=14)
 
         # 控制行
         ctl = tk.Frame(self, bg=BG)
@@ -474,7 +391,6 @@ class ProbeUI(tk.Tk):
         if not self.log_frozen:
             return
         self.log_frozen = False
-        self.var_freeze.set("")
         pending = self.frozen_logs
         self.frozen_logs = []
         for t in pending:
@@ -775,27 +691,21 @@ class ProbeUI(tk.Tk):
         self.frozen_logs = []
         self.csv_path = ""
         self.dec = self.act = self.rest = None
-        self.rate = {"render": deque(), "logic": deque()}
         status0 = ("CSV: (本次启动后生成)" if self.var_debug.get()
                    else "调试模式关闭 · 不保存日志/CSV")
         for v, val in ((self.var_dec, "--"), (self.var_act, "--"),
-                       (self.var_rest, "--"), (self.var_delta, "--"),
-                       (self.var_seq, "--"), (self.var_bm, "--"),
-                       (self.var_lrender, "--"), (self.var_gap, "--"),
-                       (self.var_ldll, "--"), (self.var_delta0, "--"),
-                       (self.var_status, status0),
-                       (self.var_freeze, "")):
+                       (self.var_rest, "--"), (self.var_status, status0)):
             v.set(val)
         self._set_state("启动中", AMBER)
         self.btn_start.configure(state="disabled")
         self.btn_stop.configure(state="normal")
         threading.Thread(target=self._reader, daemon=True).start()
         self._log(">>> 启动: " + " ".join(cmd))
-        self._log("[安全] 0.4.1 与 pcrtool 同源的取址方式：两个被动 Interceptor 从"
-                  "正在执行的对象取 bm（il2cpp+0x4985242 的 arg0 / +0x4bc1fce 的 this+0x160）；"
+        self._log("[安全] 0.4.3 取址：被动 Interceptor 挂在 Elements.Battle.BattleManager.Update"
+                  "（按 il2cpp 方法名解析，不写死 RVA，游戏更新重编译后仍有效）；"
                   "只读参数、不写游戏内存、不扫描内存、不改战斗逻辑。")
-        self._log("[刷新] 0.4.1：战斗切换由游戏自己把新 bm 送过来（bm-change），"
-                  "换算基准随之归零；一场打完帧号停住属正常，等下一场自动继续。")
+        self._log("[刷新] 战斗切换由游戏自己把新 bm 送过来（bm-change）；"
+                  "一场打完帧号停住属正常，等下一场自动继续。")
 
     def _reader(self):
         p = self.proc
@@ -982,13 +892,7 @@ class ProbeUI(tk.Tk):
 
     def _on_sample(self, s):
         k = s.get("kind")
-        now = time.time()
-        self.last_sample_at = now
-        if k in self.rate:
-            d = self.rate[k]
-            d.append(now)
-            while d and now - d[0] > 1.0:
-                d.popleft()
+        self.last_sample_at = time.time()
         f = s.get("frame")
         if k == "render" and isinstance(f, int):
             self.dec = f
@@ -1001,21 +905,6 @@ class ProbeUI(tk.Tk):
             if isinstance(r, (int, float)):
                 self.rest = float(r)
                 self.var_rest.set("%.3f" % self.rest)
-        if self.dec is not None and self.act is not None:
-            self.var_delta.set("%+d" % (self.dec - self.act))
-        # 0.3.4：host 侧派生好的逻辑帧换算结果（与 CSV 追加列同源，可追溯）
-        for key, var in (("l_render", self.var_lrender), ("l_dll", self.var_ldll),
-                         ("delta0", self.var_delta0)):
-            v = s.get(key)
-            if isinstance(v, (int, float)) and not isinstance(v, bool):
-                var.set(str(int(v)))
-        g = s.get("gap")
-        if isinstance(g, (int, float)) and not isinstance(g, bool):
-            self.var_gap.set("%+d" % int(g))
-        if s.get("seq") is not None:
-            self.var_seq.set(str(s["seq"]))
-        if s.get("bm"):
-            self.var_bm.set(str(s["bm"]))
         if self.log_frozen:
             self._unfreeze_log("帧计数恢复推进")
 
@@ -1031,13 +920,10 @@ class ProbeUI(tk.Tk):
             if idle and self.var_freeze_scroll.get():
                 if not self.log_frozen:
                     self.log_frozen = True
-                    self.var_freeze.set("⏸ 帧计数冻结（暂停/演出/切后台）· 数值与滚动位置保持")
             elif self.log_frozen:
                 self._unfreeze_log("恢复自动滚屏")
         else:
             self.var_clock.set("")
-        self.var_rrate.set(str(len(self.rate["render"])))
-        self.var_lrate.set(str(len(self.rate["logic"])))
         self.after(250, self._tick)
 
 

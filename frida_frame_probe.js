@@ -118,17 +118,15 @@ var DEFAULT_CONFIG = {
   hooks: {
     render: {
       enable: true, label: "RENDER",
-      at: { by: "offset", value: "0x4985242" },
+      at: { by: "il2cpp", ns: "Elements.Battle", cls: "BattleManager", method: "Update", argc: 0 },
       bm_source: { kind: "arg", index: 0 },
-      read: { kind: "decframe", frameCount: "0x1d0" }
+      read: { kind: "decframe", frameCount: "0x1e0" }
     },
     logic: {
       enable: true, label: "LOGIC",
-      at: { by: "offset", value: "0x4bc1fce" },
-      bm_source: { kind: "arg", index: 0, deref: "0x160" },
       read: {
         kind: "activeframe",
-        restTime: "0x1e8", startRemainTime: "0x16c", dtFixed: "0x288"
+        restTime: "0x1f8", startRemainTime: "0x17c", dtFixed: "0x2a8"
       }
     }
   }
@@ -185,7 +183,61 @@ function bmUsable(bm) {
   return bmCache.ok;
 }
 
-/* 解析 hook 地址：offset/rva | absolute | export/symbol | pattern/scan */
+/* v0.4.3：il2cpp 方法定位（抗游戏更新偏移变化）
+ * 通过 libil2cpp 导出 API 按「命名空间 + 类名 + 方法名 + 参数个数」查 MethodInfo，
+ * 取首字段 methodPointer（函数绝对地址）。只要类名/方法名不变，游戏更新重编译后
+ * 仍然指向正确函数，无需再手改 RVA。仅解析阶段跑几次 API，不进每帧热路径。 */
+var il2cppBind = null;
+function il2cppApi(mod) {
+  if (il2cppBind) return il2cppBind;
+  if (!mod) return null;
+  function sym(n) {
+    var p = null;
+    try { p = mod.findExportByName(n); } catch (e) {}
+    if (!p) { try { p = Module.findExportByName(mod.name, n); } catch (e2) {} }
+    return p;
+  }
+  var need = ["il2cpp_domain_get", "il2cpp_domain_assembly_open", "il2cpp_assembly_get_image",
+              "il2cpp_class_from_name", "il2cpp_class_get_method_from_name"];
+  var s = {};
+  for (var i = 0; i < need.length; i++) {
+    var a = sym(need[i]);
+    if (!a) return null;
+    s[need[i]] = a;
+  }
+  il2cppBind = {
+    domain: new NativeFunction(s.il2cpp_domain_get, "pointer", []),
+    asmOpen: new NativeFunction(s.il2cpp_domain_assembly_open, "pointer", ["pointer", "pointer"]),
+    asmImg: new NativeFunction(s.il2cpp_assembly_get_image, "pointer", ["pointer"]),
+    clsFrom: new NativeFunction(s.il2cpp_class_from_name, "pointer", ["pointer", "pointer", "pointer"]),
+    methodFrom: new NativeFunction(s.il2cpp_class_get_method_from_name, "pointer", ["pointer", "pointer", "int"])
+  };
+  return il2cppBind;
+}
+function resolveIl2cppMethod(mod, at) {
+  var api = il2cppApi(mod);
+  if (!api) return { addr: null, desc: "il2cpp exports not found (module=" + (mod && mod.name) + ")" };
+  var asmName = String(at.asm || "Assembly-CSharp");
+  var ns = String(at.ns || "");
+  var cls = String(at.cls || at.className || "");
+  var mname = String(at.method || at.name || "");
+  var argc = Math.max(0, toNum(at.argc || 0));
+  var dom = api.domain();
+  if (!dom || dom.isNull()) return { addr: null, desc: "il2cpp_domain_get() null" };
+  var asm = api.asmOpen(dom, Memory.allocUtf8String(asmName));
+  if (!asm || asm.isNull()) return { addr: null, desc: "assembly not found: " + asmName };
+  var img = api.asmImg(asm);
+  if (!img || img.isNull()) return { addr: null, desc: "image null for " + asmName };
+  var klass = api.clsFrom(img, Memory.allocUtf8String(ns), Memory.allocUtf8String(cls));
+  if (!klass || klass.isNull()) return { addr: null, desc: "class not found: " + ns + "." + cls };
+  var mi = api.methodFrom(klass, Memory.allocUtf8String(mname), argc);
+  if (!mi || mi.isNull()) return { addr: null, desc: "method not found: " + ns + "." + cls + "." + mname + "(" + argc + ")" };
+  var fn = mi.readPointer();
+  if (!fn || fn.isNull()) return { addr: null, desc: "methodPointer null: " + mname };
+  return { addr: fn, desc: "il2cpp " + ns + "." + cls + "." + mname + "(" + argc + ")" };
+}
+
+/* 解析 hook 地址：offset/rva | absolute | export/symbol | il2cpp 方法名 | pattern/scan */
 function resolveHookAddress(mod, at) {
   at = at || {};
   var by = String(at.by || "offset").toLowerCase();
@@ -205,6 +257,9 @@ function resolveHookAddress(mod, at) {
     } catch (e) {}
     if (!a || a.isNull()) return { addr: null, desc: "export not found: " + at.name };
     return { addr: a, desc: "export " + at.name };
+  }
+  if (by === "il2cpp" || by === "il2cpp_method" || by === "method") {
+    return resolveIl2cppMethod(mod, at);
   }
   if (by === "pattern" || by === "scan") {
     var size = mod.size || 0;
@@ -496,15 +551,15 @@ function scanPatterns() {
   if (raw && raw.length) {
     for (var i = 0; i < raw.length; i++) {
       var it = raw[i];
-      out.push({ pat: String(it.pat || it), off: toNum(it.off || "0x288") });
+      out.push({ pat: String(it.pat || it), off: toNum(it.off || "0x2a8") });
     }
     return out;
   }
   var one = scanCfg().dt_pattern;
-  if (one) return [{ pat: String(one), off: toNum(scanCfg().dt_pattern_offset || "0x288") }];
+  if (one) return [{ pat: String(one), off: toNum(scanCfg().dt_pattern_offset || "0x2a8") }];
   return [
-    { pat: "89 88 88 3C", off: 0x288 },
-    { pat: "88 88 3C",    off: 0x289 }
+    { pat: "89 88 88 3C", off: 0x2a8 },
+    { pat: "88 88 3C",    off: 0x2a9 }
   ];
 }
 
@@ -514,15 +569,15 @@ function scanPatterns() {
  * 起点时会跨出可读区 —— 在目标进程内解引用野指针会直接终止游戏，
  * 且 JS 的 try/catch 捕获不了 native 内存错误（现象 A 的采集阶段根因）。 */
 function bmLooksValid(p) {
-  if (!bmUsable(p) || !bmUsable(p.add(0x288))) return false;
+  if (!bmUsable(p) || !bmUsable(p.add(0x2a8))) return false;
   try {
-    var dt = p.add(0x288).readFloat();
+    var dt = p.add(0x2a8).readFloat();
     if (!(dt > 0.0001 && dt < 0.1)) return false;                 /* dtFixed ~ 1/60 */
-    var ir = p.add(0x16c).readFloat();
+    var ir = p.add(0x17c).readFloat();
     if (!(ir > 1 && ir < 600)) return false;                      /* 初始剩余时间 */
-    var rest = p.add(0x1e8).readFloat();
+    var rest = p.add(0x1f8).readFloat();
     if (!(rest >= 0 && rest <= ir + 1)) return false;             /* 当前剩余时间 */
-    var dec = (p.add(0x1d0).readS32() ^ p.add(0x1d4).readS32()) | 0;
+    var dec = (p.add(0x1e0).readS32() ^ p.add(0x1e4).readS32()) | 0;
     if (dec < 0 || dec > 20000000) return false;                  /* XOR 渲染帧计数 */
     return true;
   } catch (e) { return false; }
@@ -558,9 +613,9 @@ function denyMs() {
 /* 活性签名：渲染帧（XOR）+ 剩余时间。活对象每 16ms 就会变，死对象永不变。 */
 function sigOf(bm) {
   try {
-    var a = bm.add(0x1d0).readS32();
-    var b = bm.add(0x1d4).readS32();
-    var rest = bm.add(0x1e8).readFloat();
+    var a = bm.add(0x1e0).readS32();
+    var b = bm.add(0x1e4).readS32();
+    var rest = bm.add(0x1f8).readFloat();
     return ((a ^ b) | 0) + "|" + rest;
   } catch (e) { return null; }
 }
@@ -571,7 +626,7 @@ function spanOf(bm) {
     var r = Process.findRangeByAddress(bm);
     if (!r) return null;
     var end = r.base.add(r.size);
-    if (bm.add(0x2a0).compare(end) > 0) return null;
+    if (bm.add(0x300).compare(end) > 0) return null;
     return { base: r.base, end: end };
   } catch (e) { return null; }
 }
@@ -1010,7 +1065,7 @@ function pollOnce() {
    * 只在 hook 模式做；scan 模式有自己的 release / reacquire 口径。 */
   if (bmAcquire() === "hook") {
     var lh = (CONFIG.hooks || {}).logic;
-    var restOff = toNum((lh && lh.read && lh.read.restTime) || "0x1e8");
+    var restOff = toNum((lh && lh.read && lh.read.restTime) || "0x1f8");
     var restNow = null;
     try { restNow = state.bm.add(restOff).readFloat(); } catch (e) { restNow = null; }
     if (typeof restNow === "number" && isFinite(restNow)) {
@@ -1080,14 +1135,24 @@ function pollOnce() {
  * 热路径唯一的开销是「指针相等早退」，每帧纳秒级。 */
 var hookAcq = { installed: false, n: 0, adoptN: 0, kinds: {}, tries: 0, done: false };
 
+/* 读某个样本类型 read spec 里的字段偏移（缺省回退） */
+function hookReadOff(kind, field, dflt) {
+  var h = (CONFIG.hooks || {})[kind] || {};
+  var v = h.read ? h.read[field] : null;
+  if (v === undefined || v === null || v === "") return toNum(dflt);
+  return toNum(v);
+}
+
 /* 换对象时才跑的轻量合理性检查（每场战斗一次，不在每帧） */
 function plausibleBm(bm) {
   if (!bmUsable(bm)) return false;
-  if (!bmUsable(bm.add(0x288))) return false;
+  var dtOff = hookReadOff("logic", "dtFixed", "0x2a8");
+  var irOff = hookReadOff("logic", "startRemainTime", "0x17c");
+  if (!bmUsable(bm.add(dtOff))) return false;
   try {
-    var dt = bm.add(0x288).readFloat();
+    var dt = bm.add(dtOff).readFloat();
     if (!(dt > 0.001 && dt < 0.1)) return false;        /* dtFixed ≈ 1/60 */
-    var ir = bm.add(0x16c).readFloat();
+    var ir = bm.add(irOff).readFloat();
     if (!(ir >= 0 && ir < 10000)) return false;         /* startRemainTime */
     return true;
   } catch (e) { return false; }
@@ -1178,6 +1243,7 @@ function startHookAcquire(mod) {
   for (var i = 0; i < kinds.length; i++) {
     var kind = kinds[i], h = hooks[kind];
     if (!h || !h.enable) continue;
+    if (!h.at) continue;      /* v0.4.3：只用于轮询读取的样本类型，无需 hook */
     target += 1;
     if (hookAcq.kinds[kind]) { got += 1; continue; }      /* 已在上一轮装好 */
     var res;

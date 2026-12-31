@@ -1,8 +1,10 @@
-Frida 帧探针 · 发布版 v0.4.2
+Frida 帧探针 · 发布版 v0.4.3
 ================================================================
 
 【版本说明】
-本版为 0.4.2。版本号已统一为 0.x.y 体例（原 4.1 → 0.4.1，更早版本见更新日志）。
+本版为 0.4.3。版本号统一为 0.x.y 体例（原 4.1 → 0.4.1，更早版本见更新日志）。
+0.4.3：适配 2026-12 游戏更新后的字段偏移与取址（改用 il2cpp 方法名解析，不再写死
+RVA），界面精简为「三个读数 + 模拟器连接 + 控制按钮 + 日志区」。
 完整的历史更新记录见同目录「更新日志.txt」，本文件只保留使用相关内容。
 
 【启动】
@@ -16,7 +18,7 @@ Python 3.14 运行时、tkinter、Node.js、frida 原生模块、adb、配置与
    模拟器重启后端口会漂移，务必重新【刷新】再【连接模拟器】。
 3. 点【启动采集】。日志先出现
      「[准备] 检查设备侧 frida-server…」（未运行会自动拉起）
-   * 不建议战斗中直接启动，立即就能读到帧（不等下一场）。
+   * 战斗中直接启动也可以，立即就能读到帧（不等下一场）。
    * 进战斗前启动：先显示 waiting for BM / battle；进入战斗第一次
      Update 自动捕获，无需任何操作。
    * 一场打完：帧号停住、状态栏「本场已结束 · 等下一场（hook 常驻）」，
@@ -32,21 +34,17 @@ Python 3.14 运行时、tkinter、Node.js、frida 原生模块、adb、配置与
    不会出现「边跑边拆运行时」的竞态。
 
 【三个数值】
-decFrame  累计渲染帧 = *(bm+0x1d4) ^ *(bm+0x1d0)          [RENDER 样本]
+decFrame  累计渲染帧 = *(bm+0x1e4) ^ *(bm+0x1e0)          [RENDER 样本]
 actFrame  反推逻辑帧 = round((init_rest - rest)/dtFixed)  [LOGIC 样本]
-restTime  剩余时间(s) = *(bm+0x1e8)                       [LOGIC 样本]
+restTime  剩余时间(s) = *(bm+0x1f8)                       [LOGIC 样本]
 
 注意：decFrame 与 actFrame 是不同计数器、不同基数，绝对值与 Δ 仅供参考，
 不可直接比较。打轴请用 actFrame。
 另：同一 bm 内帧号严格单调；出现倒退会被 host 记为 [GUARD] 并作废
 换算基准（正常采集不应出现）。0.4.0 换场时基准由 bm-change 自动重置。
 
-换算面板（换算口径与 AutoTimeline 一致）：
-  L_exact  = actFrame                 [权威，打轴用这个]
-  L_dll    = int(90 - rest) * 60     [整秒量化的对照值]
-  L_render = decFrame - delta0       [渲染帧减基准差对齐]
-  gap      = L_render - actFrame     [演出/暂停时变大，此时只能信 actFrame]
-60FPS 且逻辑未时停时 L_render ≈ actFrame。bm 重取时 delta0 自动归零重取。
+（0.4.3 起界面已移除换算面板、警告条与 Δ/速率/seq/bm 辅助指标行，
+ 只保留上面三个大数字读数；换算口径等细节见更新日志历史记录。）
 
 【调试模式】
 默认关闭：不写任何日志文件与 CSV，采集与屏幕显示照常。
@@ -96,16 +94,18 @@ runtime\adb\             adb.exe 及所需 DLL
 runtime\frida\           设备侧 frida-server 二进制
 run_probe_cli.bat        （可选）无界面命令行启动方式
 使用说明.txt             本文件
-更新日志.txt             版本历史（0.4.2 及以前）
+更新日志.txt             版本历史（0.4.3 及以前）
 LICENSE                  本项目 MIT 许可
 THIRD_PARTY_NOTICES.md   第三方组件许可溯源（Frida / Node / Python / Tk / adb 等）
 LICENSES\                协议全文（LGPL-2.0、WxWindows 例外、Apache-2.0、MIT）
 
 【安全性】
-* 取址方式与 pcrtool 完全一致：两个常驻被动 Interceptor，挂在
-    il2cpp+0x4985242（onEnter: bm = args[0]）
-    il2cpp+0x4bc1fce（onEnter: bm = this->[+0x160]）
+* 取址方式：0.4.3 起只有一个常驻被动 Interceptor，挂在
+    Elements.Battle.BattleManager.Update（按 il2cpp 方法名动态解析地址，
+    不再写死 RVA；onEnter: bm = args[0]）
   只读参数、只做指针赋值，不改写任何游戏指令语义，也不写游戏内存。
+  字段偏移同步到 2026-12 游戏更新后布局：decFrame 帧计数 0x1e0/0x1e4、
+  restTime 0x1f8、startRemainTime 0x17c、dtFixed 0x2a8。
 * 热路径开销极小：同一个 self / 同一个 arg0 时只做一次指针相等比较就返回，
   映射表查询（Process.findRangeByAddress）只在「来源变了」时做一次；
   不在每帧 send、读浮点或分配对象。
@@ -131,7 +131,10 @@ LICENSES\                协议全文（LGPL-2.0、WxWindows 例外、Apache-2.0
     capture.poll_ms          读字段间隔，默认 5ms（120/180FPS 可调 2~3）
     capture.bm_validate_ms   bm 复核节拍，默认 500ms
     capture.bm_stall_ms      帧号停滞多久算「本场结束」，默认 8000ms
-    hooks.render.at / self  两个 hook 的 RVA 与取址方式（版本更新后改这里）
+    hooks.render.at          取址方式：0.4.3 起默认 {"by":"il2cpp","ns":"Elements.Battle",
+                             "cls":"BattleManager","method":"Update","argc":0}，
+                             按方法名解析函数地址，游戏更新重编译不会失配；如需固定地址
+                             可改回 {"by":"offset","value":"0x<ADDR>"}
 * pcrtool 与本工具共用同一个 frida-server 时互不影响（同一 session 各自 attach）。
 
 【命令行方式（可选）】
@@ -145,7 +148,7 @@ LICENSES\                协议全文（LGPL-2.0、WxWindows 例外、Apache-2.0
 * 状态栏「本场已结束 · 等下一场」= 正常：这一场打完了，帧号不再推进；
   进下一场会自动重新捕获并重置换算基准。
 * 状态栏「未能启动 · 设备侧 frida-server 起不来」= 见【设备侧前提】里的处理步骤。
-* 日志里 scan_rounds 一直为 0、hook_acquire=yes(passive x2) = 本版正常状态。
+* 日志里 scan_rounds 一直为 0、hook_acquire=yes(passive x1) = 本版正常状态。
 
 【注意】
 所有地址/偏移均针对特定游戏版本，仅请在自有或授权环境中使用。
