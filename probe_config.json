@@ -10,7 +10,17 @@
   },
   "target": {
     "mode": "attach",
-    "package": "com.bilibili.priconne",
+    "package": [
+      "com.bilibili.priconne",
+      "com.bilibili.priconne.mi",
+      "com.bilibili.priconne.huawei",
+      "com.bilibili.priconne.vivo",
+      "com.bilibili.priconne.nearme.gamecenter",
+      "com.bilibili.priconne.aligames",
+      "com.bilibili.priconne.m4399",
+      "com.bilibili.priconne.yofun.mumu",
+      "com.tencent.tmgp.bilibili.priconne"
+    ],
     "pid": null,
     "module": "libil2cpp.so",
     "module_wait_ms": 30000

@@ -137,3 +137,9 @@ adb -s <serial> shell "su -c '/data/local/tmp/huabanxie-base -l 0.0.0.0:1234 -D'
 发布包内含的第三方组件（Frida Python 绑定、Python、Tcl/Tk、adb，以及随包的设备侧 frida-server）各自的许可与义务，见 **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**；协议全文在 [`LICENSES/`](LICENSES)。
 
 关键一点：frida 采用 `LGPL-2.0 WITH WxWindows-exception-3.1`，该例外**允许以自有条款分发其二进制**，因此本项目可以保持 MIT，不会被要求整体开源。设备侧 frida-server（phantom-frida 构建）若做过修改，需按 LGPL-2.0 说明修改内容并可提供对应源码——详见第三方声明第二节。
+
+## 渠道服支持
+
+新版源码的 `target.package` 支持单个包名或非空数组。默认按 B 服、小米、华为、vivo、OPPO、九游、4399、MuMu、应用宝顺序查询当前模拟器，attach 使用首个正在运行的客户端。多个客户端同时运行时请调整顺序，或用 `--package` 指定。spawn 仅使用首项。旧版单字符串配置仍有效；不要将数组配置直接用于旧版 EXE。
+
+包名参考 [GameServer.kt](https://github.com/nioehwrs/pcr-labyrinth-auto/blob/master/android/app/src/main/java/com/lmj/labyrinthauto/net/bilibili/GameServer.kt)。识别进程不代表各渠道战斗读帧均已验证。

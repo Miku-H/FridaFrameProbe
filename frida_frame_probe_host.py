@@ -216,7 +216,9 @@ class ProbeHost(object):
         except Exception:
             self.port = 1234
         self.host_name = self.D.get("frida_host") or "127.0.0.1"
-        self.pkg = self.args.get("package") or self.T.get("package")
+        from emulator_adb import package_names
+        self.packages = package_names(self.args.get("package") or self.T.get("package"))
+        self.pkg = self.packages[0]
         self.pid_override = None
         if self.args.get("pid"):
             try:
@@ -582,12 +584,19 @@ class ProbeHost(object):
         raise RuntimeError("ADB %s failed: %s  -> set device.serial to an online device from the list above"
                            % (stage, txt))
 
-    def _adb_pidof(self):
+    @property
+    def target_label(self):
+        return self.pkg if self.mode == "spawn" else ", ".join(self.packages)
+
+    def _adb_pidof(self, candidates=None):
+        from emulator_adb import find_game
         if not self.adb:
             return None
-        rc, so, se = self._adb_run(["-s", str(self.serial), "shell", "pidof", str(self.pkg)], timeout=15)
-        m = re.match(r"^\s*(\d+)", so or "")
-        return int(m.group(1)) if m else None
+        matched, pid = find_game(candidates or [self.pkg], lambda name: self._adb_run(
+            ["-s", str(self.serial), "shell", "pidof", name], timeout=15)[:2])
+        if matched:
+            self.pkg = matched
+        return pid
 
     def _proc_state(self, pid):
         if not self.adb:
@@ -663,7 +672,7 @@ class ProbeHost(object):
             self.out(" runlog   : " + (self.log_path if self.log_enable else "(disabled: debug mode OFF)"))
             self.out(" device   : %s:%d  serial=%s" % (self.host_name, self.port, self.serial))
             self.out(" target   : mode=%s pkg=%s pid=%s module=%s" % (
-                self.mode, self.pkg, jstr(self.pid_override) if self.pid_override is not None else "(auto)",
+                self.mode, self.target_label, jstr(self.pid_override) if self.pid_override is not None else "(auto)",
                 self.T.get("module")))
             self.out(" hooks    : " + ", ".join(k for k, v in (self.cfg.get("hooks") or {}).items()
                                              if v.get("enable")))
@@ -693,7 +702,7 @@ class ProbeHost(object):
             self.out(" Frida 帧探针 v0.5.0  |  渲染帧 / 逻辑帧实时显示")
             self.out("----------------------------------------------------------------")
             self.out(" device   : %s:%d  serial=%s" % (self.host_name, self.port, self.serial))
-            self.out(" target   : %s   module=%s   capture=%s" % (self.pkg, self.T.get("module"), capture_mode))
+            self.out(" target   : %s   module=%s   capture=%s" % (self.target_label, self.T.get("module"), capture_mode))
             self.out(" debug    : " + ("ON  保存日志/CSV" if self.debug_mode else "OFF  不保存日志/CSV"))
             self.out(" 采集中不会自动结束；点【停止】或关闭窗口即可安全收尾。")
             self.out(" 取址方式：被动 Interceptor 挂在 Elements.Battle.BattleManager.Update")
@@ -760,9 +769,9 @@ class ProbeHost(object):
     def _target_pid(self, procs):
         pid = self.pid_override
         if not pid and self.mode != "spawn":
-            from_adb = self._adb_pidof()
+            from_adb = self._adb_pidof(self.packages)
             if not from_adb:
-                self.out("[target] adb pidof %s -> (空)：游戏主进程未运行 / 已闪退" % self.pkg)
+                self.out("[target] adb pidof %s -> (空)：游戏主进程未运行 / 已闪退" % ", ".join(self.packages))
                 self.out("----------------------------------------------------------------")
                 self.out("[FATAL ] 未找到游戏主进程，本次工具尚未注入。")
                 self.out("        处理：adb -s %s shell am force-stop %s" % (self.serial, self.pkg))

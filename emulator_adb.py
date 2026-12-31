@@ -857,15 +857,33 @@ def ensure_frida_server(adb_path, serial, port=1234, local_server=None,
                     "可稍后重试：点【启动采集】会再次自动清理/拉起。" % (wait_ms, port, note)}
 
 
+def package_names(value):
+    names = value if isinstance(value, list) else [value]
+    if not names or any(not isinstance(n, str) or not re.fullmatch(r"[A-Za-z0-9_.]+", n)
+                        for n in names):
+        raise ValueError("target.package 需要包名或非空包名列表")
+    return list(dict.fromkeys(names))
+
+
+def find_game(names, query):
+    """按配置顺序匹配；只接受 pidof 的正整数结果。"""
+    for name in names:
+        rc, text = query(name)
+        fields = _clean(text).split()
+        if rc == 0 and fields and fields[0].isdecimal() and int(fields[0]) > 0:
+            return name, int(fields[0])
+    return None, None
+
+
 def _finish(ok, serial, pid, package, frida_port, adb_path,
             tried, cands, log, how):
     game_pid = None
     if package:
-        rc, t = _run([adb_path, "-s", serial, "shell", "pidof", package], timeout=8)
-        first = _clean(t).split()
-        if first and first[0].isdigit():
-            game_pid = int(first[0])
-        log("        游戏进程 pidof %s = %s" % (package, game_pid or "未运行（尚未进游戏）"))
+        names = package_names(package)
+        matched, game_pid = find_game(names, lambda name: _run(
+            [adb_path, "-s", serial, "shell", "pidof", name], timeout=8))
+        log("        游戏进程 pidof %s = %s" % (matched or ", ".join(names),
+                                               game_pid or "未运行（尚未进游戏）"))
     if frida_port:
         # v3.7：adb forward 的【本机 TCP 端口全局唯一】。无条件重发 forward
         # 会抢占 pcrtool 已建立的 tcp:1234 转发，使其 frida session 断开、

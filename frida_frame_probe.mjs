@@ -153,7 +153,10 @@ const FRIDA_MOD = resolveCfgPath(CFG.device && CFG.device.frida_module);
 const SERIAL = ARGS.serial || D.serial;
 const PORT = Number(ARGS.port || D.frida_port || 1234);
 const HOST = D.frida_host || "127.0.0.1";
-const PKG = ARGS.package || T.package;
+const PACKAGES = [].concat(ARGS.package || T.package);
+if (!PACKAGES.length || PACKAGES.some(p => typeof p !== "string" || !/^[A-Za-z0-9_.]+$/.test(p)))
+  throw new Error("target.package 需要包名或非空包名列表");
+let PKG = PACKAGES[0];
 const PID_OVERRIDE = ARGS.pid ? Number(ARGS.pid) : (T.pid ? Number(T.pid) : null);
 const MODE = ARGS.mode || T.mode || "attach";
 const AUTO_FORWARD = !ARGS.noForward && D.auto_forward !== false;
@@ -750,9 +753,9 @@ async function run() {
   /* 3) 定位目标进程。pidof 是权威值；为空即判定游戏未运行/已闪退，不再回退枚举
    * （Frida 枚举会把主进程显示成「公主连结」、把 :pushservice 显示成包名，
    *   回退曾误选纯 Java 推送进程导致 "module not loaded" 假故障）。 */
-  const adbPidof = () => {
+  const adbPidof = (name = PKG) => {
     if (!ADB) return null;
-    const r = spawnSync(ADB, ["-s", SERIAL, "shell", "pidof", PKG],
+    const r = spawnSync(ADB, ["-s", SERIAL, "shell", "pidof", name],
       { encoding: "utf8", timeout: 15000 });
     const m = (r.stdout || "").trim().match(/^\s*(\d+)/);
     return m ? Number(m[1]) : null;
@@ -773,9 +776,13 @@ async function run() {
 
   let pid = PID_OVERRIDE;
   if (!pid && MODE !== "spawn") {
-    const fromAdb = adbPidof();
+    let fromAdb = null;
+    for (const name of PACKAGES) {
+      fromAdb = adbPidof(name);
+      if (fromAdb) { PKG = name; break; }
+    }
     if (!fromAdb) {
-      out("[target] adb pidof " + PKG + " -> (空)：游戏主进程未运行 / 已闪退");
+      out("[target] adb pidof " + PACKAGES.join(", ") + " -> (空)：游戏主进程未运行 / 已闪退");
       out("----------------------------------------------------------------");
       out("[FATAL ] 未找到游戏主进程，本次工具尚未注入。");
       out("        处理：adb -s " + SERIAL + " shell am force-stop " + PKG);
